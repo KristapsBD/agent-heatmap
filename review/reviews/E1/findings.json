@@ -1,0 +1,8 @@
+[
+  {
+    "spec": "bug-1.spec.ts",
+    "title": "Reading an order while a delivery or correction is being recorded can return a status that contradicts the received quantities in the same answer, such as ISSUED with 2 of 2 received, because the order and its lines are read in separate queries that each see a different moment.",
+    "rule": "`ISSUED`: nothing received. `FULLY_RECEIVED`: every line is complete. The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+    "severity": "medium"
+  }
+]

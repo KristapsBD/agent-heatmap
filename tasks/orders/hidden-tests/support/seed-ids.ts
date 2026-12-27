@@ -1,0 +1,31 @@
+/** The seeded records the tests use, by id, so that nothing depends on the seed file's exports. */
+export const COMPANY = {
+  main: '00000000-0000-4000-8000-0000000000a1',
+  sek: '00000000-0000-4000-8000-0000000000a2',
+} as const;
+
+export const PERSON = {
+  alice: '00000000-0000-4000-8000-0000000000b1',
+  bob: '00000000-0000-4000-8000-0000000000b2',
+  carol: '00000000-0000-4000-8000-0000000000b3',
+  dave: '00000000-0000-4000-8000-0000000000b4',
+  // Admin of the SEK company.
+  erik: '00000000-0000-4000-8000-0000000000b5',
+  nomad: '00000000-0000-4000-8000-0000000000ba',
+  oscar: '00000000-0000-4000-8000-0000000000bb',
+  mallory: '00000000-0000-4000-8000-0000000000bc',
+} as const;
+
+export const SUPPLIER = {
+  mainOffice: '00000000-0000-4000-8000-0000000000d1',
+  sekOffice: '00000000-0000-4000-8000-0000000000d2',
+  mainTech: '00000000-0000-4000-8000-0000000000d3',
+  mainInactive: '00000000-0000-4000-8000-0000000000d4',
+} as const;
+
+export const CATALOG_ITEM = {
+  mainPaper: '00000000-0000-4000-8000-0000000000e1',
+  sekPaper: '00000000-0000-4000-8000-0000000000e2',
+  mainLaptop: '00000000-0000-4000-8000-0000000000e3',
+  mainOldPaper: '00000000-0000-4000-8000-0000000000e4',
+} as const;

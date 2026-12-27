@@ -1,0 +1,10 @@
+{
+ "result": "orders-plain-2",
+ "rounds": 3,
+ "failed": {
+  "proof-E1-bug-1.spec.ts": 3,
+  "proof-F1-bug-2.spec.ts": 0,
+  "proof-F1-bug-3.spec.ts": 3
+ },
+ "note": "Not reviewed. Only the accepted bug tests were run on it, after the key was opened."
+}

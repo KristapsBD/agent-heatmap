@@ -1,0 +1,20 @@
+[
+  {
+    "spec": "bug-1.spec.ts",
+    "title": "Reading an order while a delivery is being recorded can return a status that contradicts its own lines, such as ISSUED with everything received or FULLY_RECEIVED with nothing received.",
+    "rule": "ISSUED: nothing received. FULLY_RECEIVED: every line is complete. The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+    "severity": "medium"
+  },
+  {
+    "spec": "bug-2.spec.ts",
+    "title": "Ordering another company's requisition is answered with 409 instead of 400 once that company has ordered it, which reveals that the requisition exists and has an order.",
+    "rule": "Existing behaviour: another company's record is reported exactly like one that does not exist. A refused request is answered with the error code the repository already uses for that kind of problem.",
+    "severity": "low"
+  },
+  {
+    "spec": "bug-3.spec.ts",
+    "title": "Recording a delivery fails with a server error when a note contains half an emoji, for example when a text field cuts it at 500 characters.",
+    "rule": "Input that makes no sense is a 400.",
+    "severity": "low"
+  }
+]

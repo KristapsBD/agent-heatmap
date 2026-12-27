@@ -1,0 +1,4917 @@
+diff --git a/README.md b/README.md
+index ded951a..31a8d89 100644
+--- a/README.md
++++ b/README.md
+@@ -66,7 +66,7 @@ curl -s localhost:$API_PORT/cost-centers -H "Authorization: Bearer $TOKEN" -H 'X
+ 
+ People sign in with Google (`GET /auth/google/start`, a browser flow; see [docs/google-sign-in.md](docs/google-sign-in.md) for how it works, why Expo Go is enough and the Google Cloud Console setup). Google is optional: its four `GOOGLE_*` values come from a gitignored `.env` at the repository root (template: `.env.example`), and without them the API runs as before. `GET /auth/options` tells the app which sign-ins exist. Automated tests never use Google: they sign in through the dev login, and the Google tests use a local stand-in with its own signing keys.
+ 
+-`pnpm db:reset` is `make seed` (runs inside the API container, so Docker is all you need). Seeded companies and people, with their stable ids, are in `apps/api/prisma/seed-data.ts`. Every seeded id is `00000000-0000-4000-8000-0000000000` followed by two characters. There are four companies: Acme Trading (`a1`, EUR, the main one), Nordic Supplies (`a2`, SEK), Megacorp Industries (`a3`, EUR, large) and Fresh Start Ltd (`a4`, EUR, empty). The supplier "Office Depot" exists in both Acme Trading and Nordic Supplies with a different price for the same paper, and Acme Trading also has an inactive supplier (Old Paper Mill) whose catalog item stays visible but cannot be chosen.
++`pnpm db:reset` is `make seed` (runs inside the API container, so Docker is all you need). Seeded companies and people, with their stable ids, are in `apps/api/prisma/seed-data.ts`. Every seeded id is `00000000-0000-4000-8000-0000000000` followed by two characters. There are four companies: Acme Trading (`a1`, EUR, the main one), Nordic Supplies (`a2`, SEK), Megacorp Industries (`a3`, EUR, large) and Fresh Start Ltd (`a4`, EUR, empty). The supplier "Office Depot" exists in both Acme Trading and Nordic Supplies with a different price for the same paper, and Acme Trading also has an inactive supplier (Old Paper Mill) whose catalog item stays visible but cannot be chosen. Only Megacorp Industries has an approval rule.
+ 
+ The twelve seeded people all have `<name>@procurely.test` addresses. The app's sign-in screen offers only some of them as quick picks, but its id field accepts any of these ids.
+ 
+@@ -89,19 +89,24 @@ The twelve seeded people all have `<name>@procurely.test` addresses. The app's s
+ 
+ Inside a company, row-level security also enforces the role of the person (requester, approver, buyer, admin):
+ 
+-| Table           | Read                                                                                                | Write                                                                                                 |
+-| --------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+-| `companies`     | active members of the company                                                                       | nobody (API role)                                                                                     |
+-| `people`        | yourself; an admin also sees the people with a membership in the current company                    | only through `invite_person()` (admin of the current company)                                         |
+-| `memberships`   | your own active memberships (your companies); an admin sees every membership of the current company | admin of the current company inserts and updates `role`/`active`; nobody deletes (deactivate instead) |
+-| `cost_centers`  | every active member                                                                                 | admins only                                                                                           |
+-| `suppliers`     | every active member                                                                                 | buyers and admins insert and update `name`/`active`; nobody deletes (deactivate instead)              |
+-| `catalog_items` | every active member                                                                                 | buyers and admins                                                                                     |
+-| `audit_log`     | admins of the company                                                                               | any active member appends entries as themselves; never updated or deleted                             |
++| Table               | Read                                                                                                                                                 | Write                                                                                                                                                                                                                   |
++| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
++| `companies`         | active members of the company                                                                                                                        | nobody (API role)                                                                                                                                                                                                       |
++| `people`            | yourself; an admin also sees the people with a membership in the current company; whoever sees a requisition also sees its requester                 | only through `invite_person()` (admin of the current company)                                                                                                                                                           |
++| `memberships`       | your own active memberships (your companies); an admin sees every membership of the current company                                                  | admin of the current company inserts and updates `role`/`active`; nobody deletes (deactivate instead)                                                                                                                   |
++| `cost_centers`      | every active member                                                                                                                                  | admins only                                                                                                                                                                                                             |
++| `suppliers`         | every active member                                                                                                                                  | buyers and admins insert and update `name`/`active`; nobody deletes (deactivate instead)                                                                                                                                |
++| `catalog_items`     | every active member                                                                                                                                  | buyers and admins                                                                                                                                                                                                       |
++| `approval_rules`    | every active member                                                                                                                                  | admins insert and delete; nobody updates (delete and create instead)                                                                                                                                                    |
++| `requisitions`      | requesters and approvers their own; an approver also the submitted ones routed to approvers and the ones they decided; an admin all of the company's | requesters and admins insert drafts as themselves; the requester edits, submits and cancels; an admin, or an approver when the route is `APPROVER`, approves or rejects someone else's; nobody deletes (cancel instead) |
++| `requisition_lines` | whoever sees the requisition                                                                                                                         | the requester, while it is a draft                                                                                                                                                                                      |
++| `audit_log`         | admins of the company                                                                                                                                | any active member appends entries as themselves; never updated or deleted                                                                                                                                               |
+ 
+-Routes (all need the session token; company-scoped ones also `X-Company-Id`): `GET /companies` lists your companies and roles, `GET /companies/active` confirms the company named in the header (the client holds the selection, there is no server-side session state), `GET|POST /members` and `PATCH /members/:id` (admins: invite by email with a role, change role, deactivate or reactivate; the last active admin cannot be removed), `GET /audit-log` (admins, newest first), `GET|POST /cost-centers` and `GET|PATCH|DELETE /cost-centers/:id` (admins write), `GET|POST /suppliers` and `GET|PATCH /suppliers/:id` (buyers and admins: add, rename, deactivate or reactivate), `GET|POST /catalog-items` and `GET|PATCH|DELETE /catalog-items/:id` (buyers and admins: item, supplier and agreed unit price in integer minor units). `?selectable=true` on the supplier and catalog item lists leaves out inactive suppliers and their items: use it for anything that offers a choice for new work. A catalog item's supplier must be an active supplier of the same company when it is set (a composite foreign key on `company_id, supplier_id` rules out another company's supplier); an item keeps an inactive supplier until someone moves it. Invitations add the person to the company right away, creating the person record if the email is new; no email is sent. A later Google sign-in with that email links to the invited person when Google is authoritative for the address (Gmail or Google Workspace); see [docs/google-sign-in.md](docs/google-sign-in.md#who-a-google-sign-in-becomes). Deactivation applies from the next request, because every statement re-checks the active membership.
++Routes (all need the session token; company-scoped ones also `X-Company-Id`): `GET /companies` lists your companies and roles, `GET /companies/active` confirms the company named in the header (the client holds the selection, there is no server-side session state), `GET|POST /members` and `PATCH /members/:id` (admins: invite by email with a role, change role, deactivate or reactivate; the last active admin cannot be removed), `GET /audit-log` (admins, newest first), `GET|POST /cost-centers` and `GET|PATCH|DELETE /cost-centers/:id` (admins write), `GET|POST /suppliers` and `GET|PATCH /suppliers/:id` (buyers and admins: add, rename, deactivate or reactivate), `GET|POST /catalog-items` and `GET|PATCH|DELETE /catalog-items/:id` (buyers and admins: item, supplier and agreed unit price in integer minor units), `GET|POST /requisitions` and `GET|PUT /requisitions/:id` (requesters and admins: their own drafts), `POST /requisitions/:id/submit` and `/cancel` (the requester), `POST /requisitions/:id/approve` and `/reject` (approvers and admins, never their own), `GET|POST /approval-rules` and `DELETE /approval-rules/:id` (admins write). `?selectable=true` on the supplier and catalog item lists leaves out inactive suppliers and their items: use it for anything that offers a choice for new work. A catalog item's supplier must be an active supplier of the same company when it is set (a composite foreign key on `company_id, supplier_id` rules out another company's supplier); an item keeps an inactive supplier until someone moves it. Invitations add the person to the company right away, creating the person record if the email is new; no email is sent. A later Google sign-in with that email links to the invited person when Google is authoritative for the address (Gmail or Google Workspace); see [docs/google-sign-in.md](docs/google-sign-in.md#who-a-google-sign-in-becomes). Deactivation applies from the next request, because every statement re-checks the active membership.
+ 
+-Every change to memberships, cost centers, suppliers and catalog items writes an audit entry in the same transaction: call `writeAudit(tx, scope, { action, entityType, entityId, details })` from `src/audit/audit-log.ts` inside `TenantDb.run` for any new workflow.
++An approval rule says "from this amount on, this role approves". When a requisition is submitted, a database trigger compares its total with the company's rules and fixes its `approvalRoute`: the role of the highest rule at or below the total (`APPROVER`, which an admin may also decide, or `ADMIN`), `NO_RULES` when the company has none (an admin decides), or `UNDER_THRESHOLD` when the total is below every rule, which approves it at once with an explanation in `decisionNote`. The API asks for `SUBMITTED` and returns the status the database gave it. The same trigger allows only the legal status changes, records who decided, and freezes the contents once the requisition is no longer a draft. Approved, rejected and cancelled are final. The `actions` of a requisition list what the person asking may do to it now.
++
++Every change to memberships, cost centers, suppliers, catalog items, requisitions and approval rules writes an audit entry in the same transaction (an automatic approval writes two, `requisition.submitted` and then `requisition.auto_approved`): call `writeAudit(tx, scope, { action, entityType, entityId, details })` from `src/audit/audit-log.ts` inside `TenantDb.run` for any new workflow. `GET /audit-log` breaks ties in time by insertion order (`audit_log.seq`), so entries of one request also list newest first.
+ 
+ Host ports are derived per checkout (see [One stack per checkout](#one-stack-per-checkout)); `make env` prints them, and `API_PORT` and `DB_PORT` override them, e.g. `API_PORT=3100 pnpm stack:up`.
+ 
+@@ -122,7 +127,7 @@ curl -s -XPOST localhost:$API_PORT/members -H "Authorization: Bearer $TOKEN" \
+ 
+ ## Mobile app
+ 
+-Expo SDK 57 (TypeScript, Expo Router, TanStack Query). The sign-in screen offers Google sign-in when the API has it configured (otherwise it says so) and, in development bundles, the dev login as a seeded person. Signed in, the app shows their companies with a switcher and lists the cost centers of the selected company (admins add, rename and delete them there). The Suppliers and Catalog screens show the selected company's suppliers and catalog items with prices; buyers and admins add and edit them, deactivate suppliers and delete items, and everyone else only reads. The app offers only the actions the role allows; the database enforces it either way. The API address is one value, `EXPO_PUBLIC_API_URL`, read when Metro bundles; nothing in the code names a host. Copy `apps/mobile/.env.example` to `apps/mobile/.env.local` (gitignored) or export it in the shell, then restart Metro (`--clear` after changing it).
++Expo SDK 57 (TypeScript, Expo Router, TanStack Query). The sign-in screen offers Google sign-in when the API has it configured (otherwise it says so) and, in development bundles, the dev login as a seeded person. Signed in, the app shows their companies with a switcher and lists the cost centers of the selected company (admins add, rename and delete them there). The Suppliers and Catalog screens show the selected company's suppliers and catalog items with prices; buyers and admins add and edit them, deactivate suppliers and delete items, and everyone else only reads. Under Approvals, approvers and admins see the requisitions waiting for them and approve them with an optional comment or reject them with a reason; the requester finds the outcome and the note on the requisition. Under Approval rules, admins list, add and delete the amounts from which an approver or an admin decides. The app offers only the actions the role allows; the database enforces it either way. The API address is one value, `EXPO_PUBLIC_API_URL`, read when Metro bundles; nothing in the code names a host. Copy `apps/mobile/.env.example` to `apps/mobile/.env.local` (gitignored) or export it in the shell, then restart Metro (`--clear` after changing it).
+ 
+ In the browser (the fast loop):
+ 
+diff --git a/apps/api/openapi.json b/apps/api/openapi.json
+index d354f62..9281541 100644
+--- a/apps/api/openapi.json
++++ b/apps/api/openapi.json
+@@ -1111,7 +1111,7 @@
+             "bearer": []
+           }
+         ],
+-        "summary": "The person's own requisitions, newest first; an admin sees every one of the company.",
++        "summary": "The person's own requisitions, newest first. An approver also sees the ones waiting for an\napprover and the ones they decided; an admin sees every one of the company.",
+         "tags": [
+           "Requisitions"
+         ]
+@@ -1298,7 +1298,7 @@
+             "bearer": []
+           }
+         ],
+-        "summary": "Draft to submitted. Refused unless it has a cost center, a justification and a line.",
++        "summary": "Draft to submitted, or straight to approved when the total is below every approval rule.\nRefused unless it has a cost center, a justification and a line.",
+         "tags": [
+           "Requisitions"
+         ]
+@@ -1348,6 +1348,237 @@
+           "Requisitions"
+         ]
+       }
++    },
++    "/requisitions/{id}/approve": {
++      "post": {
++        "operationId": "RequisitionsController_approve",
++        "parameters": [
++          {
++            "name": "x-company-id",
++            "in": "header",
++            "description": "The company the person acts in (a company UUID).",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          },
++          {
++            "name": "id",
++            "required": true,
++            "in": "path",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "required": false,
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/ApproveRequisitionRequest"
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/Requisition"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "bearer": []
++          }
++        ],
++        "summary": "Submitted to approved, by someone the approval route names other than the requester.",
++        "tags": [
++          "Requisitions"
++        ]
++      }
++    },
++    "/requisitions/{id}/reject": {
++      "post": {
++        "operationId": "RequisitionsController_reject",
++        "parameters": [
++          {
++            "name": "x-company-id",
++            "in": "header",
++            "description": "The company the person acts in (a company UUID).",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          },
++          {
++            "name": "id",
++            "required": true,
++            "in": "path",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/RejectRequisitionRequest"
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/Requisition"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "bearer": []
++          }
++        ],
++        "summary": "Submitted to rejected, with a reason, by the same people who may approve.",
++        "tags": [
++          "Requisitions"
++        ]
++      }
++    },
++    "/approval-rules": {
++      "get": {
++        "operationId": "ApprovalRulesController_list",
++        "parameters": [
++          {
++            "name": "x-company-id",
++            "in": "header",
++            "description": "The company the person acts in (a company UUID).",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "array",
++                  "items": {
++                    "$ref": "#/components/schemas/ApprovalRule"
++                  }
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "bearer": []
++          }
++        ],
++        "summary": "The company's approval rules, lowest threshold first.",
++        "tags": [
++          "ApprovalRules"
++        ]
++      },
++      "post": {
++        "operationId": "ApprovalRulesController_create",
++        "parameters": [
++          {
++            "name": "x-company-id",
++            "in": "header",
++            "description": "The company the person acts in (a company UUID).",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/CreateApprovalRuleRequest"
++              }
++            }
++          }
++        },
++        "responses": {
++          "201": {
++            "description": "",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ApprovalRule"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "bearer": []
++          }
++        ],
++        "tags": [
++          "ApprovalRules"
++        ]
++      }
++    },
++    "/approval-rules/{id}": {
++      "delete": {
++        "operationId": "ApprovalRulesController_remove",
++        "parameters": [
++          {
++            "name": "x-company-id",
++            "in": "header",
++            "description": "The company the person acts in (a company UUID).",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          },
++          {
++            "name": "id",
++            "required": true,
++            "in": "path",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "204": {
++            "description": ""
++          }
++        },
++        "security": [
++          {
++            "bearer": []
++          }
++        ],
++        "tags": [
++          "ApprovalRules"
++        ]
++      }
+     }
+   },
+   "info": {
+@@ -1816,9 +2047,21 @@
+         "enum": [
+           "DRAFT",
+           "SUBMITTED",
++          "APPROVED",
++          "REJECTED",
+           "CANCELLED"
+         ]
+       },
++      "ApprovalRoute": {
++        "type": "string",
++        "enum": [
++          "APPROVER",
++          "ADMIN",
++          "UNDER_THRESHOLD",
++          "NO_RULES"
++        ],
++        "description": "Null until it is submitted."
++      },
+       "RequisitionLine": {
+         "type": "object",
+         "properties": {
+@@ -1858,7 +2101,9 @@
+         "enum": [
+           "edit",
+           "submit",
+-          "cancel"
++          "cancel",
++          "approve",
++          "reject"
+         ],
+         "description": "What the signed-in person may do to it now. Submitting a draft can still be refused when\nit is incomplete."
+       },
+@@ -1877,6 +2122,20 @@
+               }
+             ]
+           },
++          "approvalRoute": {
++            "nullable": true,
++            "description": "Null until it is submitted.",
++            "allOf": [
++              {
++                "$ref": "#/components/schemas/ApprovalRoute"
++              }
++            ]
++          },
++          "decisionNote": {
++            "type": "string",
++            "nullable": true,
++            "description": "The approver's comment, the reason of a rejection, or why it was approved automatically."
++          },
+           "lines": {
+             "type": "array",
+             "items": {
+@@ -1913,6 +2172,8 @@
+         "required": [
+           "costCenterId",
+           "status",
++          "approvalRoute",
++          "decisionNote",
+           "lines",
+           "actions",
+           "id",
+@@ -1963,6 +2224,82 @@
+           "lines",
+           "justification"
+         ]
++      },
++      "ApproveRequisitionRequest": {
++        "type": "object",
++        "properties": {
++          "comment": {
++            "type": "string",
++            "description": "Blank counts as none."
++          }
++        }
++      },
++      "RejectRequisitionRequest": {
++        "type": "object",
++        "properties": {
++          "reason": {
++            "type": "string",
++            "description": "Must not be blank."
++          }
++        },
++        "required": [
++          "reason"
++        ]
++      },
++      "ApprovalRole": {
++        "type": "string",
++        "enum": [
++          "APPROVER",
++          "ADMIN"
++        ]
++      },
++      "ApprovalRule": {
++        "type": "object",
++        "properties": {
++          "requiredRole": {
++            "allOf": [
++              {
++                "$ref": "#/components/schemas/ApprovalRole"
++              }
++            ]
++          },
++          "id": {
++            "type": "string"
++          },
++          "companyId": {
++            "type": "string"
++          },
++          "thresholdMinor": {
++            "type": "number",
++            "description": "Integer minor units of the company currency; no two rules of a company share one."
++          }
++        },
++        "required": [
++          "requiredRole",
++          "id",
++          "companyId",
++          "thresholdMinor"
++        ]
++      },
++      "CreateApprovalRuleRequest": {
++        "type": "object",
++        "properties": {
++          "requiredRole": {
++            "allOf": [
++              {
++                "$ref": "#/components/schemas/ApprovalRole"
++              }
++            ]
++          },
++          "thresholdMinor": {
++            "type": "number",
++            "description": "Integer minor units of the company currency, zero or more."
++          }
++        },
++        "required": [
++          "requiredRole",
++          "thresholdMinor"
++        ]
+       }
+     }
+   }
+diff --git a/apps/api/prisma/migrations/20260106000000_requisition_decision_statuses/migration.sql b/apps/api/prisma/migrations/20260106000000_requisition_decision_statuses/migration.sql
+new file mode 100644
+index 0000000..705674e
+--- /dev/null
++++ b/apps/api/prisma/migrations/20260106000000_requisition_decision_statuses/migration.sql
+@@ -0,0 +1,6 @@
++-- The two final statuses of a decided requisition. On their own, because a new enum value cannot
++-- be used in the transaction that adds it: the next migration uses them.
++
++-- AlterEnum
++ALTER TYPE "RequisitionStatus" ADD VALUE 'APPROVED' BEFORE 'CANCELLED';
++ALTER TYPE "RequisitionStatus" ADD VALUE 'REJECTED' BEFORE 'CANCELLED';
+diff --git a/apps/api/prisma/migrations/20260106000100_approvals/migration.sql b/apps/api/prisma/migrations/20260106000100_approvals/migration.sql
+new file mode 100644
+index 0000000..e999aac
+--- /dev/null
++++ b/apps/api/prisma/migrations/20260106000100_approvals/migration.sql
+@@ -0,0 +1,321 @@
++-- Approval rules, and approving or rejecting submitted requisitions.
++--
++-- Role matrix (an "active member" holds an active membership in the current company):
++--   table              select                               insert / update / delete
++--   approval_rules     any active member                    admin: insert and delete; never
++--                                                           update (delete and create instead)
++--   requisitions       own rows for an active requester,    insert: requester or admin, a draft
++--                      approver or admin; an approver also  as themselves. update: the requester
++--                      sees submitted rows routed to        edits, submits and cancels; an admin,
++--                      approvers and the rows they          or an approver when the route is
++--                      decided; an admin reads every row    APPROVER, approves or rejects someone
++--                      of the company; buyers and other     else's submitted row; never delete
++--                      companies see nothing
++--   requisition_lines  exactly the lines of the             as before, on their own draft only;
++--                      requisitions the person may read     an approver's own draft included
++--   people             also the requester of every          -
++--                      requisition the person may read
++--
++-- The database decides what a submitted requisition needs. When the API role submits a draft, a
++-- trigger picks the approval route from the total and the company's rules, or approves it at once.
++-- The same trigger allows only the legal status changes, records who decided, and freezes the
++-- contents once a requisition is no longer a draft. Check constraints rule out impossible states
++-- for every role, the owner included.
++
++-- CreateEnum
++CREATE TYPE "ApprovalRoute" AS ENUM ('APPROVER', 'ADMIN', 'UNDER_THRESHOLD', 'NO_RULES');
++
++-- CreateTable
++CREATE TABLE "approval_rules" (
++    "id" UUID NOT NULL DEFAULT gen_random_uuid(),
++    "company_id" UUID NOT NULL,
++    "threshold_minor" INTEGER NOT NULL,
++    "required_role" "Role" NOT NULL,
++
++    CONSTRAINT "approval_rules_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateIndex
++CREATE UNIQUE INDEX "approval_rules_company_id_threshold_minor_key" ON "approval_rules"("company_id", "threshold_minor");
++
++-- AddForeignKey
++ALTER TABLE "approval_rules" ADD CONSTRAINT "approval_rules_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "companies"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AlterTable
++ALTER TABLE "requisitions" ADD COLUMN "approval_route" "ApprovalRoute",
++ADD COLUMN "decided_by_person_id" UUID,
++ADD COLUMN "decision_note" TEXT;
++
++-- AddForeignKey
++ALTER TABLE "requisitions" ADD CONSTRAINT "requisitions_decided_by_person_id_fkey" FOREIGN KEY ("decided_by_person_id") REFERENCES "people"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- Insertion order. Entries written by one request can share created_at. An identity column needs
++-- no sequence grant, and GENERATED ALWAYS keeps the API role from choosing a value.
++-- AlterTable
++ALTER TABLE "audit_log" ADD COLUMN "seq" BIGINT GENERATED ALWAYS AS IDENTITY;
++
++ALTER TABLE approval_rules ADD CONSTRAINT approval_rules_threshold_minor_check
++  CHECK (threshold_minor >= 0);
++
++ALTER TABLE approval_rules ADD CONSTRAINT approval_rules_required_role_check
++  CHECK (required_role IN ('APPROVER', 'ADMIN'));
++
++-- Requisitions submitted before this migration: no company has rules yet, so an admin decides.
++UPDATE requisitions SET approval_route = 'NO_RULES' WHERE status = 'SUBMITTED';
++
++ALTER TABLE requisitions DROP CONSTRAINT requisitions_submitted_complete_check;
++ALTER TABLE requisitions ADD CONSTRAINT requisitions_submitted_complete_check
++  CHECK (
++    status NOT IN ('SUBMITTED', 'APPROVED', 'REJECTED')
++    OR (cost_center_id IS NOT NULL AND btrim(justification) <> '')
++  );
++
++-- What each status says about the decision. A cancelled requisition has no route when it was
++-- cancelled as a draft.
++ALTER TABLE requisitions ADD CONSTRAINT requisitions_decision_check
++  CHECK (CASE status
++    WHEN 'DRAFT' THEN
++      approval_route IS NULL AND decided_by_person_id IS NULL AND decision_note IS NULL
++    WHEN 'SUBMITTED' THEN
++      approval_route IS NOT NULL AND approval_route <> 'UNDER_THRESHOLD'
++      AND decided_by_person_id IS NULL AND decision_note IS NULL
++    WHEN 'APPROVED' THEN
++      approval_route IS NOT NULL
++      AND CASE approval_route
++        WHEN 'UNDER_THRESHOLD' THEN decided_by_person_id IS NULL AND decision_note IS NOT NULL
++        ELSE decided_by_person_id IS NOT NULL
++      END
++    WHEN 'REJECTED' THEN
++      approval_route IS NOT NULL AND approval_route <> 'UNDER_THRESHOLD'
++      AND decided_by_person_id IS NOT NULL
++      AND decision_note IS NOT NULL AND btrim(decision_note) <> ''
++    WHEN 'CANCELLED' THEN
++      approval_route IS DISTINCT FROM 'UNDER_THRESHOLD'
++      AND decided_by_person_id IS NULL AND decision_note IS NULL
++    ELSE false
++  END);
++
++ALTER TABLE requisitions ADD CONSTRAINT requisitions_decided_by_other_check
++  CHECK (decided_by_person_id <> requester_person_id);
++
++ALTER TABLE approval_rules ENABLE ROW LEVEL SECURITY;
++ALTER TABLE approval_rules FORCE ROW LEVEL SECURITY;
++
++-- approval_rules: every active member reads (submitting as a requester needs them), only admins
++-- add and remove. No update grant and no update policy.
++GRANT SELECT, INSERT, DELETE ON approval_rules TO procurely_api;
++
++CREATE POLICY approval_rules_member_select ON approval_rules FOR SELECT
++  USING (
++    company_id = current_company_id()
++    AND active_role_in(company_id) IS NOT NULL
++  );
++
++CREATE POLICY approval_rules_admin_insert ON approval_rules FOR INSERT
++  WITH CHECK (
++    company_id = current_company_id()
++    AND active_role_in(company_id) = 'ADMIN'
++  );
++
++CREATE POLICY approval_rules_admin_delete ON approval_rules FOR DELETE
++  USING (
++    company_id = current_company_id()
++    AND active_role_in(company_id) = 'ADMIN'
++  );
++
++-- The status changes the API role may make, and what the database fills in for each. It binds
++-- whom row-level security binds, so the owner (the seed, migrations) stays free. The highest rule
++-- at or below the total picks the route. SECURITY INVOKER: it reads the lines and the rules as
++-- the person submitting, who may read both. The fixed search_path keeps a temporary table from
++-- standing in for either.
++CREATE FUNCTION apply_requisition_status_change() RETURNS trigger
++  LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp
++  AS $$
++DECLARE
++  v_total bigint;
++  v_lowest integer;
++  v_role "Role";
++BEGIN
++  IF NOT row_security_active(TG_RELID) THEN
++    RETURN NEW;
++  END IF;
++
++  IF OLD.status <> 'DRAFT'
++    AND (NEW.cost_center_id, NEW.justification)
++      IS DISTINCT FROM (OLD.cost_center_id, OLD.justification)
++  THEN
++    RAISE EXCEPTION 'row-level security: only a draft requisition can be edited'
++      USING ERRCODE = '42501';
++  END IF;
++
++  IF OLD.status = 'DRAFT' AND NEW.status = 'SUBMITTED' THEN
++    SELECT coalesce(sum(amount_minor), 0) INTO v_total
++      FROM requisition_lines WHERE requisition_id = NEW.id;
++    SELECT min(threshold_minor),
++           (array_agg(required_role ORDER BY threshold_minor DESC)
++             FILTER (WHERE threshold_minor <= v_total))[1]
++      INTO v_lowest, v_role
++      FROM approval_rules WHERE company_id = NEW.company_id;
++    NEW.decision_note := NULL;
++    IF v_role IS NOT NULL THEN
++      NEW.approval_route := v_role::text::"ApprovalRoute";
++    ELSIF v_lowest IS NULL THEN
++      NEW.approval_route := 'NO_RULES';
++    ELSE
++      NEW.status := 'APPROVED';
++      NEW.approval_route := 'UNDER_THRESHOLD';
++      SELECT format(
++          'Approved automatically: the total of %s %s is under the company''s lowest approval threshold of %s %s.',
++          to_char(v_total / 100.0, 'FM99999999999999990.00'), currency,
++          to_char(v_lowest / 100.0, 'FM99999999999999990.00'), currency)
++        INTO NEW.decision_note
++        FROM companies WHERE id = NEW.company_id;
++    END IF;
++  ELSIF OLD.status = 'SUBMITTED' AND NEW.status IN ('APPROVED', 'REJECTED') THEN
++    NEW.decided_by_person_id := current_person_id();
++  ELSIF NOT (
++    (OLD.status = 'DRAFT' AND NEW.status = 'DRAFT')
++    OR (OLD.status IN ('DRAFT', 'SUBMITTED') AND NEW.status = 'CANCELLED')
++  ) THEN
++    RAISE EXCEPTION 'row-level security: a requisition cannot go from % to %', OLD.status, NEW.status
++      USING ERRCODE = '42501';
++  END IF;
++  RETURN NEW;
++END
++$$;
++
++CREATE TRIGGER requisitions_apply_status_change BEFORE UPDATE ON requisitions
++  FOR EACH ROW EXECUTE FUNCTION apply_requisition_status_change();
++
++-- requisitions: approval_route and decided_by_person_id are never updatable, only the trigger
++-- sets them.
++GRANT UPDATE (decision_note) ON requisitions TO procurely_api;
++
++DROP POLICY requisitions_requester_or_admin_select ON requisitions;
++CREATE POLICY requisitions_select ON requisitions FOR SELECT
++  USING (
++    company_id = current_company_id()
++    AND (
++      active_role_in(company_id) = 'ADMIN'
++      OR (
++        active_role_in(company_id) IN ('REQUESTER', 'APPROVER')
++        AND requester_person_id = current_person_id()
++      )
++      OR (
++        active_role_in(company_id) = 'APPROVER'
++        AND (
++          (status = 'SUBMITTED' AND approval_route = 'APPROVER')
++          OR decided_by_person_id = current_person_id()
++        )
++      )
++    )
++  );
++
++DROP POLICY requisitions_own_insert ON requisitions;
++CREATE POLICY requisitions_own_insert ON requisitions FOR INSERT
++  WITH CHECK (
++    company_id = current_company_id()
++    AND requester_person_id = current_person_id()
++    AND active_role_in(company_id) IN ('REQUESTER', 'ADMIN')
++    AND status = 'DRAFT'
++  );
++
++-- An approver may have requisitions from before they became one, and acts on them as before.
++DROP POLICY requisitions_own_update ON requisitions;
++CREATE POLICY requisitions_own_update ON requisitions FOR UPDATE
++  USING (
++    company_id = current_company_id()
++    AND requester_person_id = current_person_id()
++    AND active_role_in(company_id) IN ('REQUESTER', 'APPROVER', 'ADMIN')
++    AND status IN ('DRAFT', 'SUBMITTED')
++  )
++  WITH CHECK (
++    company_id = current_company_id()
++    AND requester_person_id = current_person_id()
++    AND active_role_in(company_id) IN ('REQUESTER', 'APPROVER', 'ADMIN')
++    AND (
++      status IN ('DRAFT', 'SUBMITTED', 'CANCELLED')
++      OR (status = 'APPROVED' AND approval_route = 'UNDER_THRESHOLD')
++    )
++  );
++
++-- Both halves exclude the requester: Postgres combines the USING and the WITH CHECK of the two
++-- update policies separately, so an own row that passes USING above is checked here too.
++CREATE POLICY requisitions_decide_update ON requisitions FOR UPDATE
++  USING (
++    company_id = current_company_id()
++    AND requester_person_id <> current_person_id()
++    AND status = 'SUBMITTED'
++    AND (
++      active_role_in(company_id) = 'ADMIN'
++      OR (active_role_in(company_id) = 'APPROVER' AND approval_route = 'APPROVER')
++    )
++  )
++  WITH CHECK (
++    company_id = current_company_id()
++    AND requester_person_id <> current_person_id()
++    AND status IN ('APPROVED', 'REJECTED')
++    AND decided_by_person_id = current_person_id()
++    AND (
++      active_role_in(company_id) = 'ADMIN'
++      OR (active_role_in(company_id) = 'APPROVER' AND approval_route = 'APPROVER')
++    )
++  );
++
++-- requisition_lines: still only on the person's own draft, an approver's included.
++DROP POLICY requisition_lines_own_draft_insert ON requisition_lines;
++CREATE POLICY requisition_lines_own_draft_insert ON requisition_lines FOR INSERT
++  WITH CHECK (
++    company_id = current_company_id()
++    AND active_role_in(company_id) IN ('REQUESTER', 'APPROVER', 'ADMIN')
++    AND EXISTS (
++      SELECT 1 FROM requisitions r
++      WHERE r.id = requisition_lines.requisition_id
++        AND r.requester_person_id = current_person_id()
++        AND r.status = 'DRAFT'
++    )
++  );
++
++DROP POLICY requisition_lines_own_draft_delete ON requisition_lines;
++CREATE POLICY requisition_lines_own_draft_delete ON requisition_lines FOR DELETE
++  USING (
++    company_id = current_company_id()
++    AND active_role_in(company_id) IN ('REQUESTER', 'APPROVER', 'ADMIN')
++    AND EXISTS (
++      SELECT 1 FROM requisitions r
++      WHERE r.id = requisition_lines.requisition_id
++        AND r.requester_person_id = current_person_id()
++        AND r.status = 'DRAFT'
++    )
++  );
++
++-- The total picks the route, so no line may slip in while its requisition is being submitted. The
++-- policies above only see committed data, so each line write also locks the draft: a submit waits
++-- for it and counts it, and a write that waited for a submit finds no draft and is refused.
++CREATE FUNCTION lock_draft_for_line_change() RETURNS trigger
++  LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp
++  AS $$
++BEGIN
++  IF row_security_active(TG_RELID) THEN
++    PERFORM 1 FROM requisitions
++      WHERE id = coalesce(NEW.requisition_id, OLD.requisition_id) AND status = 'DRAFT'
++      FOR SHARE;
++    IF NOT FOUND THEN
++      RAISE EXCEPTION 'row-level security: lines change only on a draft requisition'
++        USING ERRCODE = '42501';
++    END IF;
++  END IF;
++  RETURN coalesce(NEW, OLD);
++END
++$$;
++
++CREATE TRIGGER requisition_lines_lock_draft BEFORE INSERT OR DELETE ON requisition_lines
++  FOR EACH ROW EXECUTE FUNCTION lock_draft_for_line_change();
++
++-- people: whoever sees a requisition sees its requester (the subquery is itself filtered by the
++-- requisitions policies).
++CREATE POLICY people_visible_requester ON people FOR SELECT
++  USING (EXISTS (
++    SELECT 1 FROM requisitions r
++    WHERE r.requester_person_id = people.id AND r.company_id = current_company_id()
++  ));
+diff --git a/apps/api/prisma/schema.prisma b/apps/api/prisma/schema.prisma
+index 0542eac..1724dd9 100644
+--- a/apps/api/prisma/schema.prisma
++++ b/apps/api/prisma/schema.prisma
+@@ -20,33 +20,45 @@ enum Role {
+ enum RequisitionStatus {
+   DRAFT
+   SUBMITTED
++  APPROVED
++  REJECTED
+   CANCELLED
+ }
+ 
++/// How a submitted requisition is decided. The database sets it when it is submitted.
++enum ApprovalRoute {
++  APPROVER
++  ADMIN
++  UNDER_THRESHOLD
++  NO_RULES
++}
++
+ model Company {
+-  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+-  name         String
++  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
++  name          String
+   /// ISO 4217 code. One currency per company; amounts are integer minor units.
+-  currency     String        @db.Char(3)
+-  memberships  Membership[]
+-  costCenters  CostCenter[]
+-  suppliers    Supplier[]
+-  catalogItems CatalogItem[]
+-  requisitions Requisition[]
+-  auditLog     AuditLog[]
++  currency      String         @db.Char(3)
++  memberships   Membership[]
++  costCenters   CostCenter[]
++  suppliers     Supplier[]
++  catalogItems  CatalogItem[]
++  requisitions  Requisition[]
++  approvalRules ApprovalRule[]
++  auditLog      AuditLog[]
+ 
+   @@map("companies")
+ }
+ 
+ model Person {
+-  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+-  email        String        @unique
+-  name         String
++  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
++  email               String        @unique
++  name                String
+   /// Google's stable subject identifier, set at the first Google sign-in. Null until then.
+-  googleSub    String?       @unique @map("google_sub")
+-  memberships  Membership[]
+-  requisitions Requisition[]
+-  auditLog     AuditLog[]
++  googleSub           String?       @unique @map("google_sub")
++  memberships         Membership[]
++  requisitions        Requisition[] @relation("requester")
++  decidedRequisitions Requisition[] @relation("decidedBy")
++  auditLog            AuditLog[]
+ 
+   @@map("people")
+ }
+@@ -125,8 +137,15 @@ model Requisition {
+   justification     String            @default("")
+   status            RequisitionStatus @default(DRAFT)
+   createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
++  /// Null until submitted. Set by the database, never by the API.
++  approvalRoute     ApprovalRoute?    @map("approval_route")
++  /// The decider's comment or reason, or the explanation of an automatic approval.
++  decisionNote      String?           @map("decision_note")
++  /// Who approved or rejected it. Null for an automatic approval. Set by the database.
++  decidedByPersonId String?           @map("decided_by_person_id") @db.Uuid
+   company           Company           @relation(fields: [companyId], references: [id])
+-  requester         Person            @relation(fields: [requesterPersonId], references: [id])
++  requester         Person            @relation("requester", fields: [requesterPersonId], references: [id])
++  decidedBy         Person?           @relation("decidedBy", fields: [decidedByPersonId], references: [id], onDelete: Restrict)
+   costCenter        CostCenter?       @relation(fields: [companyId, costCenterId], references: [companyId, id], onDelete: Restrict)
+   lines             RequisitionLine[]
+ 
+@@ -135,6 +154,20 @@ model Requisition {
+   @@map("requisitions")
+ }
+ 
++/// "From this amount on, this role approves." Never updated: delete one and create another.
++model ApprovalRule {
++  id             String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
++  companyId      String  @map("company_id") @db.Uuid
++  /// Integer minor units of the company currency.
++  thresholdMinor Int     @map("threshold_minor")
++  /// APPROVER or ADMIN, enforced by a check constraint.
++  requiredRole   Role    @map("required_role")
++  company        Company @relation(fields: [companyId], references: [id])
++
++  @@unique([companyId, thresholdMinor])
++  @@map("approval_rules")
++}
++
+ /// One catalog item on a requisition. The unit price is copied from the catalog when the
+ /// requisition is saved, so a later price change does not alter it.
+ model RequisitionLine {
+@@ -166,6 +199,8 @@ model AuditLog {
+   entityId      String?  @map("entity_id") @db.Uuid
+   details       Json?
+   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
++  /// Insertion order: entries of one transaction can share createdAt.
++  seq           BigInt   @default(autoincrement())
+   company       Company  @relation(fields: [companyId], references: [id])
+   actor         Person   @relation(fields: [actorPersonId], references: [id])
+ 
+diff --git a/apps/api/prisma/seed-data.ts b/apps/api/prisma/seed-data.ts
+index b02b73a..9fb3ecc 100644
+--- a/apps/api/prisma/seed-data.ts
++++ b/apps/api/prisma/seed-data.ts
+@@ -152,6 +152,22 @@ export const costCenters = [
+   { companyId: COMPANY.large, code: 'HR', name: 'Human Resources' },
+ ];
+ 
++// One rule, so the table is not empty for the RLS audit. Acme Trading and Nordic Supplies have
++// none: tests and demos add their own.
++export const approvalRules: {
++  id: string;
++  companyId: string;
++  thresholdMinor: number;
++  requiredRole: 'APPROVER' | 'ADMIN';
++}[] = [
++  {
++    id: '00000000-0000-4000-8000-000000000091',
++    companyId: COMPANY.large,
++    thresholdMinor: 100000,
++    requiredRole: 'APPROVER',
++  },
++];
++
+ // A few audit rows, enough for the audit log to have history in three companies.
+ export const auditLog = [
+   {
+diff --git a/apps/api/prisma/seed.ts b/apps/api/prisma/seed.ts
+index c7523ab..04d5316 100644
+--- a/apps/api/prisma/seed.ts
++++ b/apps/api/prisma/seed.ts
+@@ -1,5 +1,6 @@
+ import { PrismaClient } from '@prisma/client';
+ import {
++  approvalRules,
+   auditLog,
+   catalogItems,
+   companies,
+@@ -57,6 +58,10 @@ async function main() {
+       data: costCenters,
+       skipDuplicates: true,
+     });
++    await prisma.approvalRule.createMany({
++      data: approvalRules,
++      skipDuplicates: true,
++    });
+     await prisma.supplier.createMany({ data: suppliers, skipDuplicates: true });
+     await prisma.catalogItem.createMany({
+       data: catalogItems,
+diff --git a/apps/api/src/app.module.ts b/apps/api/src/app.module.ts
+index 8b8e681..ac8a94a 100644
+--- a/apps/api/src/app.module.ts
++++ b/apps/api/src/app.module.ts
+@@ -1,4 +1,5 @@
+ import { Module } from '@nestjs/common';
++import { ApprovalRulesController } from './approval-rules/approval-rules.controller';
+ import { AuditLogController } from './audit/audit-log.controller';
+ import { AuthController } from './auth/auth.controller';
+ import { GoogleAuthController } from './auth/google-auth.controller';
+@@ -36,6 +37,7 @@ import { TenantDb } from './tenancy/tenant-db.service';
+     SuppliersController,
+     CatalogItemsController,
+     RequisitionsController,
++    ApprovalRulesController,
+   ],
+   providers: [
+     PrismaService,
+diff --git a/apps/api/src/approval-rules/approval-rule-input.ts b/apps/api/src/approval-rules/approval-rule-input.ts
+new file mode 100644
+index 0000000..7703ce9
+--- /dev/null
++++ b/apps/api/src/approval-rules/approval-rule-input.ts
+@@ -0,0 +1,26 @@
++import { BadRequestException } from '@nestjs/common';
++import {
++  APPROVAL_ROLES,
++  type ApprovalRole,
++  type CreateApprovalRuleRequest,
++} from '../contract/api.dto';
++import { requireMinorAmount } from '../contract/input';
++
++function parseRequiredRole(value: unknown): ApprovalRole {
++  const role = APPROVAL_ROLES.find((r) => r === value);
++  if (!role) {
++    throw new BadRequestException(
++      `requiredRole must be one of ${APPROVAL_ROLES.join(', ')}`,
++    );
++  }
++  return role;
++}
++
++export function parseCreateApprovalRule(
++  body: Partial<CreateApprovalRuleRequest>,
++): CreateApprovalRuleRequest {
++  return {
++    thresholdMinor: requireMinorAmount(body?.thresholdMinor, 'thresholdMinor'),
++    requiredRole: parseRequiredRole(body?.requiredRole),
++  };
++}
+diff --git a/apps/api/src/approval-rules/approval-rules.controller.ts b/apps/api/src/approval-rules/approval-rules.controller.ts
+new file mode 100644
+index 0000000..0e40767
+--- /dev/null
++++ b/apps/api/src/approval-rules/approval-rules.controller.ts
+@@ -0,0 +1,107 @@
++import {
++  Body,
++  Controller,
++  Delete,
++  Get,
++  HttpCode,
++  Param,
++  ParseUUIDPipe,
++  Post,
++  UseGuards,
++} from '@nestjs/common';
++import { ApiBearerAuth, ApiNoContentResponse } from '@nestjs/swagger';
++import type { ApprovalRule as ApprovalRuleRow } from '@prisma/client';
++import {
++  ApprovalRule,
++  type ApprovalRole,
++  CreateApprovalRuleRequest,
++} from '../contract/api.dto';
++import { writeAudit } from '../audit/audit-log';
++import { ApiCompanyHeader } from '../contract/decorators';
++import { SessionGuard } from '../auth/session.guard';
++import { translateDbError } from '../tenancy/db-errors';
++import {
++  CompanyScope,
++  type CompanyRequestScope,
++} from '../tenancy/request-scope';
++import { rejectUnmatchedWrite } from '../tenancy/roles';
++import { TenantDb } from '../tenancy/tenant-db.service';
++import { parseCreateApprovalRule } from './approval-rule-input';
++
++function toApprovalRule(r: ApprovalRuleRow): ApprovalRule {
++  return {
++    id: r.id,
++    companyId: r.companyId,
++    thresholdMinor: r.thresholdMinor,
++    // A check constraint allows no other role.
++    requiredRole: r.requiredRole as ApprovalRole,
++  };
++}
++
++/** What the audit log records of a rule. */
++function ruleDetails(r: ApprovalRuleRow) {
++  return { thresholdMinor: r.thresholdMinor, requiredRole: r.requiredRole };
++}
++
++@Controller('approval-rules')
++@UseGuards(SessionGuard)
++@ApiBearerAuth()
++@ApiCompanyHeader()
++export class ApprovalRulesController {
++  constructor(private readonly db: TenantDb) {}
++
++  /** The company's approval rules, lowest threshold first. */
++  @Get()
++  async list(
++    @CompanyScope() scope: CompanyRequestScope,
++  ): Promise<ApprovalRule[]> {
++    const rows = await this.db.run(scope, (tx) =>
++      tx.approvalRule.findMany({ orderBy: { thresholdMinor: 'asc' } }),
++    );
++    return rows.map(toApprovalRule);
++  }
++
++  @Post()
++  async create(
++    @CompanyScope() scope: CompanyRequestScope,
++    @Body() body: CreateApprovalRuleRequest,
++  ): Promise<ApprovalRule> {
++    const input = parseCreateApprovalRule(body);
++    return this.db
++      .run(scope, async (tx) => {
++        const row = await tx.approvalRule.create({
++          data: { ...input, companyId: scope.companyId },
++        });
++        await writeAudit(tx, scope, {
++          action: 'approval_rule.created',
++          entityType: 'approval_rule',
++          entityId: row.id,
++          details: ruleDetails(row),
++        });
++        return toApprovalRule(row);
++      })
++      .catch(translateDbError);
++  }
++
++  @Delete(':id')
++  @HttpCode(204)
++  @ApiNoContentResponse()
++  async remove(
++    @CompanyScope() scope: CompanyRequestScope,
++    @Param('id', ParseUUIDPipe) id: string,
++  ): Promise<void> {
++    await this.db
++      .run(scope, async (tx) => {
++        const before = await tx.approvalRule.findUnique({ where: { id } });
++        const { count } = await tx.approvalRule.deleteMany({ where: { id } });
++        if (!before || count === 0) return rejectUnmatchedWrite(tx, scope);
++        await writeAudit(tx, scope, {
++          action: 'approval_rule.deleted',
++          entityType: 'approval_rule',
++          entityId: id,
++          details: ruleDetails(before),
++        });
++      })
++      .catch(translateDbError);
++  }
++}
+diff --git a/apps/api/src/audit/audit-log.controller.ts b/apps/api/src/audit/audit-log.controller.ts
+index 39e3628..4eaa609 100644
+--- a/apps/api/src/audit/audit-log.controller.ts
++++ b/apps/api/src/audit/audit-log.controller.ts
+@@ -25,7 +25,7 @@ export class AuditLogController {
+   ): Promise<AuditEntry[]> {
+     const rows = await this.db.run(scope, (tx) =>
+       tx.auditLog.findMany({
+-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
++        orderBy: [{ createdAt: 'desc' }, { seq: 'desc' }],
+         take: PAGE_SIZE,
+       }),
+     );
+diff --git a/apps/api/src/contract/api.dto.ts b/apps/api/src/contract/api.dto.ts
+index 02059e1..34af892 100644
+--- a/apps/api/src/contract/api.dto.ts
++++ b/apps/api/src/contract/api.dto.ts
+@@ -185,13 +185,57 @@ export class UpdateCatalogItemRequest {
+ export const REQUISITION_STATUSES = [
+   'DRAFT',
+   'SUBMITTED',
++  'APPROVED',
++  'REJECTED',
+   'CANCELLED',
+ ] as const;
+ export type RequisitionStatus = (typeof REQUISITION_STATUSES)[number];
+ 
+-export const REQUISITION_ACTIONS = ['edit', 'submit', 'cancel'] as const;
++export const REQUISITION_ACTIONS = [
++  'edit',
++  'submit',
++  'cancel',
++  'approve',
++  'reject',
++] as const;
+ export type RequisitionAction = (typeof REQUISITION_ACTIONS)[number];
+ 
++/** The roles an approval rule can name. */
++export const APPROVAL_ROLES = ['APPROVER', 'ADMIN'] as const;
++export type ApprovalRole = (typeof APPROVAL_ROLES)[number];
++
++/**
++ * How a submitted requisition is decided, fixed when it is submitted. APPROVER: an approver or
++ * an admin decides. ADMIN and NO_RULES (the company had no rules): only an admin. UNDER_THRESHOLD:
++ * approved at once, because the total was below every rule.
++ */
++export const APPROVAL_ROUTES = [
++  ...APPROVAL_ROLES,
++  'UNDER_THRESHOLD',
++  'NO_RULES',
++] as const;
++export type ApprovalRoute = (typeof APPROVAL_ROUTES)[number];
++
++/**
++ * "From this amount on, this role approves." The rule with the highest threshold at or below a
++ * requisition's total decides alone. Rules are never edited: delete one and create another.
++ */
++export class ApprovalRule {
++  id!: string;
++  companyId!: string;
++  /** Integer minor units of the company currency; no two rules of a company share one. */
++  thresholdMinor!: number;
++  @ApiProperty({ enum: APPROVAL_ROLES, enumName: 'ApprovalRole' })
++  requiredRole!: ApprovalRole;
++}
++
++export class CreateApprovalRuleRequest {
++  /** Integer minor units of the company currency, zero or more. */
++  thresholdMinor!: number;
++  @ApiProperty({ enum: APPROVAL_ROLES, enumName: 'ApprovalRole' })
++  requiredRole!: ApprovalRole;
++}
++
+ export class RequisitionLine {
+   id!: string;
+   catalogItemId!: string;
+@@ -204,7 +248,10 @@ export class RequisitionLine {
+   amountMinor!: number;
+ }
+ 
+-/** A request to buy catalog items, charged to a cost center. Only the requester changes it. */
++/**
++ * A request to buy catalog items, charged to a cost center. Only the requester changes it, and
++ * only someone else approves or rejects it.
++ */
+ export class Requisition {
+   id!: string;
+   companyId!: string;
+@@ -216,6 +263,16 @@ export class Requisition {
+   justification!: string;
+   @ApiProperty({ enum: REQUISITION_STATUSES, enumName: 'RequisitionStatus' })
+   status!: RequisitionStatus;
++  /** Null until it is submitted. */
++  @ApiProperty({
++    enum: APPROVAL_ROUTES,
++    enumName: 'ApprovalRoute',
++    nullable: true,
++  })
++  approvalRoute!: ApprovalRoute | null;
++  /** The approver's comment, the reason of a rejection, or why it was approved automatically. */
++  @ApiProperty({ type: String, nullable: true })
++  decisionNote!: string | null;
+   @ApiProperty({ type: [RequisitionLine] })
+   lines!: RequisitionLine[];
+   /** Sum of the line amounts in integer minor units of the company currency. */
+@@ -251,3 +308,14 @@ export class SaveRequisitionRequest {
+   @ApiProperty({ type: [RequisitionLineInput] })
+   lines!: RequisitionLineInput[];
+ }
++
++export class ApproveRequisitionRequest {
++  /** Blank counts as none. */
++  @ApiPropertyOptional()
++  comment?: string;
++}
++
++export class RejectRequisitionRequest {
++  /** Must not be blank. */
++  reason!: string;
++}
+diff --git a/apps/api/src/requisitions/requisition-input.ts b/apps/api/src/requisitions/requisition-input.ts
+index 607552f..18340ef 100644
+--- a/apps/api/src/requisitions/requisition-input.ts
++++ b/apps/api/src/requisitions/requisition-input.ts
+@@ -1,10 +1,14 @@
+ import type {
++  ApproveRequisitionRequest,
++  RejectRequisitionRequest,
+   RequisitionLineInput,
+   SaveRequisitionRequest,
+ } from '../contract/api.dto';
+ import {
++  optional,
+   requireArray,
+   requirePositiveInteger,
++  requireString,
+   requireText,
+   requireUuid,
+ } from '../contract/input';
+@@ -31,3 +35,16 @@ export function parseSaveRequisition(
+     lines: requireArray(body?.lines, 'lines').map(parseLine),
+   };
+ }
++
++/** The comment, or null when it is absent or blank. */
++export function parseApproval(
++  body: Partial<ApproveRequisitionRequest> | undefined,
++): string | null {
++  return optional(body?.comment, 'comment', requireText) || null;
++}
++
++export function parseRejection(
++  body: Partial<RejectRequisitionRequest>,
++): string {
++  return requireString(body?.reason, 'reason');
++}
+diff --git a/apps/api/src/requisitions/requisition-lifecycle.ts b/apps/api/src/requisitions/requisition-lifecycle.ts
+index be5b7d1..f94af74 100644
+--- a/apps/api/src/requisitions/requisition-lifecycle.ts
++++ b/apps/api/src/requisitions/requisition-lifecycle.ts
+@@ -1,31 +1,59 @@
+ import {
+   REQUISITION_ACTIONS,
++  type ApprovalRoute,
+   type RequisitionAction,
+   type RequisitionStatus,
++  type Role,
+ } from '../contract/api.dto';
+ import { MAX_MINOR_AMOUNT } from '../contract/input';
++import { DECIDING_ROLES } from '../tenancy/roles';
+ 
+ /** What the lifecycle needs to know of a requisition to decide on an action. */
+ export interface RequisitionState {
+   status: RequisitionStatus;
++  approvalRoute: ApprovalRoute | null;
+   requesterPersonId: string;
+   costCenterId: string | null;
+   justification: string;
+   lines: readonly { quantity: number }[];
+ }
+ 
+-/** The status each action leads to. An action missing from a status is not allowed there. */
++/** Who is asking. The role is null without an active membership in the company. */
++export interface Viewer {
++  personId: string;
++  role: Role | null;
++}
++
++/** Taken by someone else than the requester; every other action is the requester's own. */
++export type DecidingAction = Extract<RequisitionAction, 'approve' | 'reject'>;
++
++/** The roles that decide a submitted requisition, by its route. */
++const DECIDERS: Record<ApprovalRoute, readonly Role[]> = {
++  APPROVER: DECIDING_ROLES,
++  ADMIN: ['ADMIN'],
++  NO_RULES: ['ADMIN'],
++  UNDER_THRESHOLD: [],
++};
++
++/**
++ * The status each action asks for. An action missing from a status is not allowed there. The
++ * database has the last word on a submit: it may approve the requisition at once.
++ */
+ const TRANSITIONS: Record<
+   RequisitionStatus,
+   Partial<Record<RequisitionAction, RequisitionStatus>>
+ > = {
+   DRAFT: { edit: 'DRAFT', submit: 'SUBMITTED', cancel: 'CANCELLED' },
+-  SUBMITTED: { cancel: 'CANCELLED' },
++  SUBMITTED: { cancel: 'CANCELLED', approve: 'APPROVED', reject: 'REJECTED' },
++  APPROVED: {},
++  REJECTED: {},
+   CANCELLED: {},
+ };
+ 
+ export type Refusal =
+   | { reason: 'not-requester' }
++  | { reason: 'own-requisition' }
++  | { reason: 'not-decider' }
+   | { reason: 'not-now'; status: RequisitionStatus; action: RequisitionAction }
+   | { reason: 'incomplete'; missing: string[] };
+ 
+@@ -42,18 +70,46 @@ function missingForSubmit(r: RequisitionState): string[] {
+   ].filter((m): m is string => m !== false);
+ }
+ 
+-/** Only the requester acts on a requisition, an admin included: admins read others', never change them. */
++function isDeciding(action: RequisitionAction): action is DecidingAction {
++  return action === 'approve' || action === 'reject';
++}
++
++function holdsOneOf(roles: readonly Role[], viewer: Viewer): boolean {
++  return viewer.role !== null && roles.includes(viewer.role);
++}
++
++/** Why the person may never take this action on it, whatever its status. Null when they may. */
++function personRefusal(
++  r: RequisitionState,
++  action: RequisitionAction,
++  viewer: Viewer,
++): Refusal | null {
++  const own = r.requesterPersonId === viewer.personId;
++  if (!isDeciding(action)) return own ? null : { reason: 'not-requester' };
++  if (own) return { reason: 'own-requisition' };
++  return holdsOneOf(DECIDING_ROLES, viewer) ? null : { reason: 'not-decider' };
++}
++
++/**
++ * Only the requester edits, submits or cancels a requisition, an admin included: admins never
++ * change others'. Only someone else, whose role its route names, approves or rejects it.
++ */
+ export function decide(
+   r: RequisitionState,
+   action: RequisitionAction,
+-  personId: string,
++  viewer: Viewer,
+ ): Decision {
+-  if (r.requesterPersonId !== personId) {
+-    return { allowed: false, reason: 'not-requester' };
+-  }
++  const refusal = personRefusal(r, action, viewer);
++  if (refusal) return { allowed: false, ...refusal };
+   const to = TRANSITIONS[r.status][action];
+   if (!to)
+     return { allowed: false, reason: 'not-now', status: r.status, action };
++  if (
++    isDeciding(action) &&
++    !holdsOneOf(r.approvalRoute ? DECIDERS[r.approvalRoute] : [], viewer)
++  ) {
++    return { allowed: false, reason: 'not-decider' };
++  }
+   const missing = action === 'submit' ? missingForSubmit(r) : [];
+   if (missing.length > 0) {
+     return { allowed: false, reason: 'incomplete', missing };
+@@ -67,10 +123,12 @@ export function decide(
+  */
+ export function offeredActions(
+   r: RequisitionState,
+-  personId: string,
++  viewer: Viewer,
+ ): RequisitionAction[] {
+-  if (r.requesterPersonId !== personId) return [];
+-  return REQUISITION_ACTIONS.filter((a) => TRANSITIONS[r.status][a]);
++  return REQUISITION_ACTIONS.filter((action) => {
++    const decision = decide(r, action, viewer);
++    return decision.allowed || decision.reason === 'incomplete';
++  });
+ }
+ 
+ /** quantity times unit price, or null when it would not fit the amount column. */
+diff --git a/apps/api/src/requisitions/requisitions.controller.ts b/apps/api/src/requisitions/requisitions.controller.ts
+index 9093ef6..d2827de 100644
+--- a/apps/api/src/requisitions/requisitions.controller.ts
++++ b/apps/api/src/requisitions/requisitions.controller.ts
+@@ -9,8 +9,13 @@ import {
+   Put,
+   UseGuards,
+ } from '@nestjs/common';
+-import { ApiBearerAuth } from '@nestjs/swagger';
+-import { Requisition, SaveRequisitionRequest } from '../contract/api.dto';
++import { ApiBearerAuth, ApiBody } from '@nestjs/swagger';
++import {
++  ApproveRequisitionRequest,
++  RejectRequisitionRequest,
++  Requisition,
++  SaveRequisitionRequest,
++} from '../contract/api.dto';
+ import { ApiCompanyHeader } from '../contract/decorators';
+ import { SessionGuard } from '../auth/session.guard';
+ import { translateDbError } from '../tenancy/db-errors';
+@@ -19,7 +24,11 @@ import {
+   type CompanyRequestScope,
+ } from '../tenancy/request-scope';
+ import { TenantDb } from '../tenancy/tenant-db.service';
+-import { parseSaveRequisition } from './requisition-input';
++import {
++  parseApproval,
++  parseRejection,
++  parseSaveRequisition,
++} from './requisition-input';
+ import { RequisitionsService } from './requisitions.service';
+ 
+ @Controller('requisitions')
+@@ -32,7 +41,10 @@ export class RequisitionsController {
+     private readonly requisitions: RequisitionsService,
+   ) {}
+ 
+-  /** The person's own requisitions, newest first; an admin sees every one of the company. */
++  /**
++   * The person's own requisitions, newest first. An approver also sees the ones waiting for an
++   * approver and the ones they decided; an admin sees every one of the company.
++   */
+   @Get()
+   list(@CompanyScope() scope: CompanyRequestScope): Promise<Requisition[]> {
+     return this.db.run(scope, (tx) => this.requisitions.list(tx, scope));
+@@ -71,7 +83,10 @@ export class RequisitionsController {
+       .catch(translateDbError);
+   }
+ 
+-  /** Draft to submitted. Refused unless it has a cost center, a justification and a line. */
++  /**
++   * Draft to submitted, or straight to approved when the total is below every approval rule.
++   * Refused unless it has a cost center, a justification and a line.
++   */
+   @Post(':id/submit')
+   @HttpCode(200)
+   submit(
+@@ -94,4 +109,37 @@ export class RequisitionsController {
+       .run(scope, (tx) => this.requisitions.transition(tx, scope, id, 'cancel'))
+       .catch(translateDbError);
+   }
++
++  /** Submitted to approved, by someone the approval route names other than the requester. */
++  @Post(':id/approve')
++  @HttpCode(200)
++  @ApiBody({ type: ApproveRequisitionRequest, required: false })
++  approve(
++    @CompanyScope() scope: CompanyRequestScope,
++    @Param('id', ParseUUIDPipe) id: string,
++    @Body() body?: ApproveRequisitionRequest,
++  ): Promise<Requisition> {
++    const comment = parseApproval(body);
++    return this.db
++      .run(scope, (tx) =>
++        this.requisitions.decide(tx, scope, id, 'approve', comment),
++      )
++      .catch(translateDbError);
++  }
++
++  /** Submitted to rejected, with a reason, by the same people who may approve. */
++  @Post(':id/reject')
++  @HttpCode(200)
++  reject(
++    @CompanyScope() scope: CompanyRequestScope,
++    @Param('id', ParseUUIDPipe) id: string,
++    @Body() body: RejectRequisitionRequest,
++  ): Promise<Requisition> {
++    const reason = parseRejection(body);
++    return this.db
++      .run(scope, (tx) =>
++        this.requisitions.decide(tx, scope, id, 'reject', reason),
++      )
++      .catch(translateDbError);
++  }
+ }
+diff --git a/apps/api/src/requisitions/requisitions.service.ts b/apps/api/src/requisitions/requisitions.service.ts
+index c4c03f8..591488a 100644
+--- a/apps/api/src/requisitions/requisitions.service.ts
++++ b/apps/api/src/requisitions/requisitions.service.ts
+@@ -11,13 +11,21 @@ import type {
+   Requisition,
+   RequisitionAction,
+   RequisitionLineInput,
++  RequisitionStatus,
+   SaveRequisitionRequest,
+ } from '../contract/api.dto';
+ import { writeAudit } from '../audit/audit-log';
+ import type { CompanyRequestScope } from '../tenancy/request-scope';
+-import { REQUISITION_ROLES, rejectUnmatchedWrite } from '../tenancy/roles';
+ import {
++  DECIDING_ROLES,
++  REQUISITION_ROLES,
++  ownRole,
++  rejectUnmatchedWrite,
++} from '../tenancy/roles';
++import {
++  type DecidingAction,
+   type Refusal,
++  type Viewer,
+   decide,
+   lineAmount,
+   offeredActions,
+@@ -46,15 +54,27 @@ const AUDIT_ACTION: Record<RequisitionAction, string> = {
+   edit: 'requisition.updated',
+   submit: 'requisition.submitted',
+   cancel: 'requisition.cancelled',
++  approve: 'requisition.approved',
++  reject: 'requisition.rejected',
+ };
+ 
+ const DONE: Record<RequisitionAction, string> = {
+   edit: 'edited',
+   submit: 'submitted',
+   cancel: 'cancelled',
++  approve: 'approved',
++  reject: 'rejected',
++};
++
++const STATUS_WITH_ARTICLE: Record<RequisitionStatus, string> = {
++  DRAFT: 'A draft',
++  SUBMITTED: 'A submitted',
++  APPROVED: 'An approved',
++  REJECTED: 'A rejected',
++  CANCELLED: 'A cancelled',
+ };
+ 
+-function toRequisition(r: RequisitionRow, personId: string): Requisition {
++function toRequisition(r: RequisitionRow, viewer: Viewer): Requisition {
+   const lines = r.lines.map((l) => ({
+     id: l.id,
+     catalogItemId: l.catalogItemId,
+@@ -71,9 +91,11 @@ function toRequisition(r: RequisitionRow, personId: string): Requisition {
+     costCenterId: r.costCenterId,
+     justification: r.justification,
+     status: r.status,
++    approvalRoute: r.approvalRoute,
++    decisionNote: r.decisionNote,
+     lines,
+     totalMinor: totalOf(lines),
+-    actions: offeredActions(r, personId),
++    actions: offeredActions(r, viewer),
+   };
+ }
+ 
+@@ -83,9 +105,15 @@ function refusalError(refusal: Refusal): HttpException {
+       return new ForbiddenException(
+         'Only the requester may change a requisition',
+       );
++    case 'own-requisition':
++      return new ForbiddenException('Nobody decides their own requisition');
++    case 'not-decider':
++      return new ForbiddenException(
++        'Your role may not decide this requisition',
++      );
+     case 'not-now':
+       return new ConflictException(
+-        `A ${refusal.status.toLowerCase()} requisition cannot be ${DONE[refusal.action]}`,
++        `${STATUS_WITH_ARTICLE[refusal.status]} requisition cannot be ${DONE[refusal.action]}`,
+       );
+     case 'incomplete':
+       return new ConflictException(
+@@ -140,11 +168,16 @@ async function priceLines(
+   });
+ }
+ 
++async function viewerOf(tx: Tx, scope: CompanyRequestScope): Promise<Viewer> {
++  return { personId: scope.personId, role: await ownRole(tx, scope) };
++}
++
+ /**
+- * Requisitions of the person asking (an admin reads all of the company's). Every method runs
+- * inside the caller's TenantDb.run, so a change and its audit entry share one transaction.
+- * Row-level security decides who sees and writes which rows; the requisition lifecycle module
+- * decides which change is legal in which status.
++ * Requisitions of the person asking and those they may decide (an admin reads all of the
++ * company's). Every method runs inside the caller's TenantDb.run, so a change and its audit
++ * entries share one transaction. Row-level security decides who sees and writes which rows; the
++ * requisition lifecycle module decides which change is legal in which status. The database picks
++ * the approval route on submit and records who decided.
+  */
+ @Injectable()
+ export class RequisitionsService {
+@@ -153,7 +186,8 @@ export class RequisitionsService {
+       include: withDetails,
+       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+     });
+-    return rows.map((r) => toRequisition(r, scope.personId));
++    const viewer = await viewerOf(tx, scope);
++    return rows.map((r) => toRequisition(r, viewer));
+   }
+ 
+   async get(
+@@ -166,7 +200,7 @@ export class RequisitionsService {
+       include: withDetails,
+     });
+     if (!row) throw new NotFoundException();
+-    return toRequisition(row, scope.personId);
++    return toRequisition(row, await viewerOf(tx, scope));
+   }
+ 
+   async create(
+@@ -226,34 +260,74 @@ export class RequisitionsService {
+   ): Promise<Requisition> {
+     const { from, to } = await this.loadForChange(tx, scope, id, action);
+     await tx.requisition.update({ where: { id }, data: { status: to } });
++    const after = await this.reread(tx, scope, id);
++    const base = { entityType: 'requisition', entityId: id };
++    await writeAudit(tx, scope, {
++      ...base,
++      action: AUDIT_ACTION[action],
++      details: { from, to: after.status },
++    });
++    if (after.approvalRoute === 'UNDER_THRESHOLD') {
++      await writeAudit(tx, scope, {
++        ...base,
++        action: 'requisition.auto_approved',
++        details: { totalMinor: after.totalMinor, note: after.decisionNote },
++      });
++    }
++    return after;
++  }
++
++  /** Approves or rejects someone else's submitted requisition, with a comment or a reason. */
++  async decide(
++    tx: Tx,
++    scope: CompanyRequestScope,
++    id: string,
++    action: DecidingAction,
++    note: string | null,
++  ): Promise<Requisition> {
++    const { from, to } = await this.loadForChange(
++      tx,
++      scope,
++      id,
++      action,
++      DECIDING_ROLES,
++    );
++    await tx.requisition.update({
++      where: { id },
++      data: { status: to, decisionNote: note },
++    });
++    const after = await this.reread(tx, scope, id);
+     await writeAudit(tx, scope, {
+       action: AUDIT_ACTION[action],
+       entityType: 'requisition',
+       entityId: id,
+-      details: { from, to },
++      details: { from, to, approvalRoute: after.approvalRoute, note },
+     });
+-    return this.reread(tx, scope, id);
++    return after;
+   }
+ 
+   /**
+    * Locks the requisition, then asks the lifecycle whether the action is legal. The lock makes
+-   * a concurrent edit, submit or cancel wait, so the decision holds until this one commits.
+-   * FOR UPDATE only returns rows the person may change, so an admin reading someone else's
+-   * requisition locks nothing, and the lifecycle then refuses them.
++   * a concurrent edit, submit, cancel, approval or rejection wait, so the decision holds until
++   * this one commits. FOR UPDATE only returns rows the person may change: their own until it is
++   * decided or cancelled, and the submitted ones they may decide. Anyone else who can read the
++   * requisition locks nothing, and the lifecycle then refuses them. A person whose role is not
++   * among `writers` gets 403 for one they cannot see.
+    */
+   private async loadForChange(
+     tx: Tx,
+     scope: CompanyRequestScope,
+     id: string,
+     action: RequisitionAction,
++    writers = REQUISITION_ROLES,
+   ) {
+     await tx.$queryRaw`SELECT id FROM requisitions WHERE id = ${id}::uuid FOR UPDATE`;
+     const row = await tx.requisition.findUnique({
+       where: { id },
+       include: { lines: true },
+     });
+-    if (!row) return rejectUnmatchedWrite(tx, scope, REQUISITION_ROLES);
+-    const decision = decide(row, action, scope.personId);
++    if (!row) return rejectUnmatchedWrite(tx, scope, writers);
++    const decision = decide(row, action, await viewerOf(tx, scope));
+     if (!decision.allowed) throw refusalError(decision);
+     return { from: row.status, to: decision.to };
+   }
+@@ -285,6 +359,6 @@ export class RequisitionsService {
+       where: { id },
+       include: withDetails,
+     });
+-    return toRequisition(row, scope.personId);
++    return toRequisition(row, await viewerOf(tx, scope));
+   }
+ }
+diff --git a/apps/api/src/tenancy/roles.ts b/apps/api/src/tenancy/roles.ts
+index 37def57..569a638 100644
+--- a/apps/api/src/tenancy/roles.ts
++++ b/apps/api/src/tenancy/roles.ts
+@@ -8,6 +8,24 @@ export const PURCHASING_ROLES: readonly Role[] = ['BUYER', 'ADMIN'];
+ /** Who may raise and change their own requisitions (mirrors the row-level security policies). */
+ export const REQUISITION_ROLES: readonly Role[] = ['REQUESTER', 'ADMIN'];
+ 
++/** Who may decide someone else's submitted requisition (mirrors the row-level security policies). */
++export const DECIDING_ROLES: readonly Role[] = ['APPROVER', 'ADMIN'];
++
++/** The person's own role in the company they act in, or null without an active membership. */
++export async function ownRole(
++  tx: Prisma.TransactionClient,
++  scope: CompanyRequestScope,
++): Promise<Role | null> {
++  const own = await tx.membership.findFirst({
++    where: {
++      companyId: scope.companyId,
++      personId: scope.personId,
++      active: true,
++    },
++  });
++  return own?.role ?? null;
++}
++
+ /**
+  * Call when a write matched no rows. Row-level security hides rows the person may not
+  * change, so "nothing matched" means no such row or not allowed. A member of the company
+@@ -20,14 +38,8 @@ export async function rejectUnmatchedWrite(
+   scope: CompanyRequestScope,
+   writers: readonly Role[] = ['ADMIN'],
+ ): Promise<never> {
+-  const own = await tx.membership.findFirst({
+-    where: {
+-      companyId: scope.companyId,
+-      personId: scope.personId,
+-      active: true,
+-    },
+-  });
+-  throw own && !writers.includes(own.role)
++  const role = await ownRole(tx, scope);
++  throw role && !writers.includes(role)
+     ? new ForbiddenException('Not allowed for your role in this company')
+     : new NotFoundException();
+ }
+diff --git a/apps/api/test/http/approval-rules.spec.ts b/apps/api/test/http/approval-rules.spec.ts
+new file mode 100644
+index 0000000..7855022
+--- /dev/null
++++ b/apps/api/test/http/approval-rules.spec.ts
+@@ -0,0 +1,193 @@
++import type { INestApplication } from '@nestjs/common';
++import type { ApprovalRule, AuditEntry } from '@procurely/shared-types';
++import { COMPANY, PERSON } from '../../prisma/seed-data';
++import { Actor, startApp } from './harness';
++
++const MISSING = '11111111-1111-4111-8111-111111111111';
++const RULE = { thresholdMinor: 50000, requiredRole: 'APPROVER' };
++
++// Main company: alice requester, bob approver, carol buyer, dave admin. Neither it nor the SEK
++// company has seeded rules, and each test removes its own.
++describe('approval rules', () => {
++  let app: INestApplication;
++  beforeAll(async () => {
++    app = await startApp();
++  });
++  afterAll(() => app.close());
++  afterEach(async () => {
++    await clear(PERSON.dave, COMPANY.main);
++    await clear(PERSON.erik, COMPANY.sek);
++  });
++  const as = (personId: string) => Actor.signIn(app, personId);
++
++  const rulesOf = async (actor: Actor, companyId: string) =>
++    (await actor.listApprovalRules(companyId).expect(200))
++      .body as ApprovalRule[];
++
++  async function clear(admin: string, companyId: string) {
++    const actor = await as(admin);
++    for (const { id } of await rulesOf(actor, companyId)) {
++      await actor.deleteApprovalRule(companyId, id).expect(204);
++    }
++  }
++
++  it('lets an admin add and delete rules, listed lowest threshold first to every active member', async () => {
++    const dave = await as(PERSON.dave);
++    const created: ApprovalRule[] = [];
++    for (const body of [
++      { thresholdMinor: 100000, requiredRole: 'ADMIN' },
++      { thresholdMinor: 0, requiredRole: 'ADMIN' },
++      RULE,
++    ]) {
++      const res = await dave.createApprovalRule(COMPANY.main, body).expect(201);
++      expect(res.body).toEqual({
++        id: expect.any(String),
++        companyId: COMPANY.main,
++        ...body,
++      });
++      created.push(res.body as ApprovalRule);
++    }
++    const [high, zero, middle] = created;
++    for (const person of [
++      PERSON.alice,
++      PERSON.bob,
++      PERSON.carol,
++      PERSON.dave,
++    ]) {
++      expect(await rulesOf(await as(person), COMPANY.main)).toEqual([
++        zero,
++        middle,
++        high,
++      ]);
++    }
++
++    const removed = await dave
++      .deleteApprovalRule(COMPANY.main, middle.id)
++      .expect(204);
++    expect(removed.body).toEqual({});
++    expect(await rulesOf(dave, COMPANY.main)).toEqual([zero, high]);
++    await dave.deleteApprovalRule(COMPANY.main, middle.id).expect(404);
++  });
++
++  it('writes an audit entry for each change, and none for a refused one', async () => {
++    const dave = await as(PERSON.dave);
++    const { id } = (
++      await dave.createApprovalRule(COMPANY.main, RULE).expect(201)
++    ).body as ApprovalRule;
++    await dave.createApprovalRule(COMPANY.main, RULE).expect(409);
++    await (
++      await as(PERSON.bob)
++    )
++      .deleteApprovalRule(COMPANY.main, id)
++      .expect(403);
++    await dave.deleteApprovalRule(COMPANY.main, id).expect(204);
++    await dave.deleteApprovalRule(COMPANY.main, id).expect(404);
++
++    const log = (await dave.auditLog(COMPANY.main).expect(200))
++      .body as AuditEntry[];
++    expect(log.slice(0, 2)).toEqual([
++      expect.objectContaining({
++        action: 'approval_rule.deleted',
++        entityType: 'approval_rule',
++        entityId: id,
++        actorPersonId: PERSON.dave,
++        details: RULE,
++      }),
++      expect.objectContaining({
++        action: 'approval_rule.created',
++        entityType: 'approval_rule',
++        entityId: id,
++        actorPersonId: PERSON.dave,
++        details: RULE,
++      }),
++    ]);
++  });
++
++  it('rejects anything but a whole, non-negative threshold and a role that approves', async () => {
++    const dave = await as(PERSON.dave);
++    for (const body of [
++      {},
++      { thresholdMinor: 1 },
++      { requiredRole: 'ADMIN' },
++      { ...RULE, thresholdMinor: -1 },
++      { ...RULE, thresholdMinor: 1.5 },
++      { ...RULE, thresholdMinor: '500' },
++      { ...RULE, thresholdMinor: null },
++      { ...RULE, thresholdMinor: 2 ** 31 },
++      { ...RULE, requiredRole: 'BUYER' },
++      { ...RULE, requiredRole: 'REQUESTER' },
++      { ...RULE, requiredRole: 'admin' },
++      { ...RULE, requiredRole: ['ADMIN'] },
++    ]) {
++      await dave.createApprovalRule(COMPANY.main, body).expect(400);
++    }
++    expect(await rulesOf(dave, COMPANY.main)).toEqual([]);
++  });
++
++  it('refuses a second rule at the same threshold in one company, not in two', async () => {
++    const dave = await as(PERSON.dave);
++    await dave.createApprovalRule(COMPANY.main, RULE).expect(201);
++    await dave
++      .createApprovalRule(COMPANY.main, { ...RULE, requiredRole: 'ADMIN' })
++      .expect(409);
++    await (
++      await as(PERSON.erik)
++    )
++      .createApprovalRule(COMPANY.sek, RULE)
++      .expect(201);
++    expect(await rulesOf(dave, COMPANY.main)).toHaveLength(1);
++  });
++
++  it('refuses writes by requester, approver and buyer', async () => {
++    const dave = await as(PERSON.dave);
++    const { id } = (
++      await dave.createApprovalRule(COMPANY.main, RULE).expect(201)
++    ).body as ApprovalRule;
++    for (const person of [PERSON.alice, PERSON.bob, PERSON.carol]) {
++      const actor = await as(person);
++      await actor
++        .createApprovalRule(COMPANY.main, { ...RULE, thresholdMinor: 1 })
++        .expect(403);
++      await actor.createApprovalRule(COMPANY.main, RULE).expect(403);
++      await actor.deleteApprovalRule(COMPANY.main, id).expect(403);
++      await actor.deleteApprovalRule(COMPANY.main, MISSING).expect(403);
++    }
++    expect(await rulesOf(dave, COMPANY.main)).toHaveLength(1);
++  });
++
++  it('keeps the rules of one company from everyone outside it', async () => {
++    const dave = await as(PERSON.dave);
++    const rule = (await dave.createApprovalRule(COMPANY.main, RULE).expect(201))
++      .body as ApprovalRule;
++    for (const person of [
++      PERSON.erik,
++      PERSON.mallory,
++      PERSON.oscar,
++      PERSON.nomad,
++    ]) {
++      const actor = await as(person);
++      expect(await rulesOf(actor, COMPANY.main)).toEqual([]);
++      await actor
++        .createApprovalRule(COMPANY.main, { ...RULE, thresholdMinor: 1 })
++        .expect(403);
++      await actor.deleteApprovalRule(COMPANY.main, rule.id).expect(404);
++    }
++    // An admin acting in their own company, and a member of both.
++    const erik = await as(PERSON.erik);
++    await erik.deleteApprovalRule(COMPANY.sek, rule.id).expect(404);
++    expect(await rulesOf(erik, COMPANY.sek)).toEqual([]);
++    expect(await rulesOf(await as(PERSON.alice), COMPANY.sek)).toEqual([]);
++
++    const smuggled = await erik
++      .createApprovalRule(COMPANY.sek, { ...RULE, companyId: COMPANY.main })
++      .expect(201);
++    expect(smuggled.body.companyId).toBe(COMPANY.sek);
++    expect(await rulesOf(dave, COMPANY.main)).toEqual([rule]);
++  });
++
++  it('requires a valid company header and rule id', async () => {
++    const dave = await as(PERSON.dave);
++    await dave.listApprovalRules('not-a-uuid').expect(400);
++    await dave.deleteApprovalRule(COMPANY.main, 'not-a-uuid').expect(400);
++  });
++});
+diff --git a/apps/api/test/http/approvals-database.spec.ts b/apps/api/test/http/approvals-database.spec.ts
+new file mode 100644
+index 0000000..1e819a4
+--- /dev/null
++++ b/apps/api/test/http/approvals-database.spec.ts
+@@ -0,0 +1,363 @@
++import type { INestApplication } from '@nestjs/common';
++import { Prisma, PrismaClient } from '@prisma/client';
++import type { ApprovalRule, Requisition } from '@procurely/shared-types';
++import { COMPANY, PERSON } from '../../prisma/seed-data';
++import { type ApprovalsFixture, approvalsFixture } from '../support/approvals';
++import { type Actor, startApp } from './harness';
++
++const RLS = /row-level security/;
++const DENIED = /permission denied/;
++
++type Tx = Prisma.TransactionClient;
++
++// Raw SQL as the API's database role: what a handler that forgot a check would run into.
++describe('approvals in the database itself, as the API role without the API', () => {
++  const db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
++  let app: INestApplication;
++  let on: ApprovalsFixture;
++  let companyId: string;
++  let requester: Actor;
++  let approver: Actor;
++  let admin: Actor;
++  beforeAll(async () => {
++    app = await startApp();
++    on = await approvalsFixture(app);
++    ({ companyId } = on);
++    requester = on.requester.actor;
++    approver = on.approver.actor;
++    admin = on.admin.actor;
++  });
++  beforeEach(() => on.setRules([100, 'APPROVER'], [200, 'ADMIN']));
++  afterAll(async () => {
++    await db.$disconnect();
++    await app.close();
++  });
++
++  function actingAs<T>(
++    personId: string,
++    work: (tx: Tx) => Promise<T>,
++  ): Promise<T> {
++    return db.$transaction(async (tx) => {
++      await tx.$queryRaw`SELECT
++        set_config('app.current_user_id', ${personId}, true),
++        set_config('app.current_company_id', ${companyId}, true)`;
++      return work(tx);
++    });
++  }
++
++  /** UPDATE requisitions SET <assignments>, returning how many rows it changed. */
++  const update = (personId: string, id: string, assignments: string) =>
++    actingAs(personId, (tx) =>
++      tx.$executeRawUnsafe(
++        `UPDATE requisitions SET ${assignments} WHERE id = '${id}'`,
++      ),
++    );
++
++  const read = async (id: string) =>
++    (await admin.getRequisition(companyId, id).expect(200)).body as Requisition;
++
++  const addLine = (tx: Tx, requisitionId: string, amount: number) =>
++    tx.$executeRaw`INSERT INTO requisition_lines
++      (company_id, requisition_id, position, catalog_item_id, quantity,
++       unit_price_minor, amount_minor)
++      VALUES (${companyId}::uuid, ${requisitionId}::uuid, 9, ${on.centId}::uuid,
++              ${amount}, 1, ${amount})`;
++
++  /** Resolves once another session of this database waits for a lock. */
++  async function blocked() {
++    for (let attempt = 0; attempt < 100; attempt++) {
++      const [{ waiting }] = await db.$queryRaw<{ waiting: boolean }[]>`
++        SELECT EXISTS (SELECT 1 FROM pg_stat_activity
++          WHERE datname = current_database() AND wait_event_type = 'Lock') AS waiting`;
++      if (waiting) return;
++      await new Promise((resolve) => setTimeout(resolve, 20));
++    }
++    throw new Error('Nothing waited for a lock');
++  }
++
++  describe('deciding', () => {
++    it('refuses to approve or reject one’s own, admins included', async () => {
++      for (const [person, actor] of [
++        [on.requester.personId, requester],
++        [on.admin.personId, admin],
++      ] as const) {
++        const { id } = await on.submitted(actor, 100);
++        await expect(update(person, id, `status = 'APPROVED'`)).rejects.toThrow(
++          RLS,
++        );
++        await expect(
++          update(person, id, `status = 'REJECTED', decision_note = 'No'`),
++        ).rejects.toThrow(RLS);
++        expect((await read(id)).status).toBe('SUBMITTED');
++      }
++    });
++
++    it('lets an approver decide only what is routed to approvers', async () => {
++      const forAdmins = await on.submitted(requester, 200);
++      const forApprovers = await on.submitted(requester, 100);
++      const draft = await on.draft(requester, 100);
++      const approve = `status = 'APPROVED'`;
++      for (const { id } of [forAdmins, draft]) {
++        expect(await update(on.approver.personId, id, approve)).toBe(0);
++      }
++      expect(await update(on.admin.personId, draft.id, approve)).toBe(0);
++      expect(await update(on.buyer.personId, forApprovers.id, approve)).toBe(0);
++      expect(await update(PERSON.erik, forApprovers.id, approve)).toBe(0);
++      expect(await update(on.approver.personId, forApprovers.id, approve)).toBe(
++        1,
++      );
++      expect(await update(on.admin.personId, forAdmins.id, approve)).toBe(1);
++    });
++
++    it('refuses to change the contents, while deciding or without', async () => {
++      const before = await on.submitted(requester, 100);
++      for (const person of [
++        on.approver.personId,
++        on.admin.personId,
++        on.requester.personId,
++      ]) {
++        for (const assignments of [
++          `status = 'APPROVED', justification = 'Changed'`,
++          `status = 'APPROVED', cost_center_id = NULL`,
++          `justification = 'Changed'`,
++          `decision_note = 'Changed'`,
++        ]) {
++          await expect(update(person, before.id, assignments)).rejects.toThrow(
++            RLS,
++          );
++        }
++      }
++      expect(await read(before.id)).toMatchObject({
++        status: 'SUBMITTED',
++        justification: before.justification,
++        costCenterId: before.costCenterId,
++        decisionNote: null,
++      });
++    });
++
++    it('never lets the route, the decider or the requester be written', async () => {
++      const { id } = await on.submitted(requester, 200);
++      for (const assignments of [
++        `approval_route = 'APPROVER'`,
++        `decided_by_person_id = '${on.approver.personId}', status = 'APPROVED'`,
++        `requester_person_id = '${on.approver.personId}'`,
++      ]) {
++        for (const person of [on.requester.personId, on.admin.personId]) {
++          await expect(update(person, id, assignments)).rejects.toThrow(DENIED);
++        }
++      }
++    });
++
++    it('needs a reason to reject', async () => {
++      const { id } = await on.submitted(requester, 100);
++      for (const note of ['', `, decision_note = ' '`]) {
++        await expect(
++          update(on.approver.personId, id, `status = 'REJECTED'${note}`),
++        ).rejects.toThrow(/requisitions_decision_check/);
++      }
++    });
++
++    it('keeps a decided requisition as it is', async () => {
++      const approved = await on.submitted(requester, 100);
++      await approver.approveRequisition(companyId, approved.id).expect(200);
++      const automatic = await on.submitted(requester, 99);
++      for (const { id } of [approved, automatic]) {
++        for (const person of [
++          on.requester.personId,
++          on.approver.personId,
++          on.admin.personId,
++        ]) {
++          for (const assignments of [
++            `status = 'DRAFT', decision_note = NULL`,
++            `status = 'SUBMITTED', decision_note = NULL`,
++            `status = 'CANCELLED', decision_note = NULL`,
++            `decision_note = 'Changed'`,
++          ]) {
++            expect(await update(person, id, assignments)).toBe(0);
++          }
++        }
++      }
++      expect((await read(approved.id)).status).toBe('APPROVED');
++    });
++
++    it('lets nobody cancel or reopen someone else’s, or reopen their own', async () => {
++      const { id } = await on.submitted(requester, 100);
++      for (const [person, status] of [
++        [on.admin.personId, 'CANCELLED'],
++        [on.approver.personId, 'CANCELLED'],
++        [on.admin.personId, 'DRAFT'],
++        [on.requester.personId, 'DRAFT'],
++      ]) {
++        await expect(
++          update(person, id, `status = '${status}'`),
++        ).rejects.toThrow(RLS);
++      }
++      expect((await read(id)).status).toBe('SUBMITTED');
++    });
++  });
++
++  describe('submitting', () => {
++    it('refuses to skip the rules', async () => {
++      const { id } = await on.draft(requester, 200);
++      for (const assignments of [
++        `status = 'APPROVED'`,
++        `status = 'APPROVED', decision_note = 'Approved automatically'`,
++        `status = 'REJECTED', decision_note = 'No'`,
++      ]) {
++        await expect(
++          update(on.requester.personId, id, assignments),
++        ).rejects.toThrow(RLS);
++      }
++      expect(await read(id)).toMatchObject({
++        status: 'DRAFT',
++        approvalRoute: null,
++      });
++    });
++
++    it('picks the route itself and drops a note that came along', async () => {
++      const submit = `status = 'SUBMITTED', decision_note = 'Urgent'`;
++      const large = await on.draft(requester, 200);
++      expect(await update(on.requester.personId, large.id, submit)).toBe(1);
++      expect(await read(large.id)).toMatchObject({
++        status: 'SUBMITTED',
++        approvalRoute: 'ADMIN',
++        decisionNote: null,
++      });
++      const small = await on.draft(requester, 99);
++      expect(await update(on.requester.personId, small.id, submit)).toBe(1);
++      expect(await read(small.id)).toMatchObject({
++        status: 'APPROVED',
++        approvalRoute: 'UNDER_THRESHOLD',
++        decisionNote: expect.stringMatching(/^Approved automatically: /),
++      });
++    });
++
++    it('reads the real rules when a temporary table takes their name', async () => {
++      const { id } = await on.draft(requester, 200);
++      await actingAs(on.requester.personId, async (tx) => {
++        await tx.$executeRaw`CREATE TEMP TABLE approval_rules ON COMMIT DROP AS
++          SELECT company_id, 2000000000 AS threshold_minor, required_role
++          FROM public.approval_rules`;
++        await tx.$executeRaw`UPDATE requisitions SET status = 'SUBMITTED'
++          WHERE id = ${id}::uuid`;
++      });
++      expect((await read(id)).approvalRoute).toBe('ADMIN');
++    });
++
++    it('accepts only drafts as new requisitions', async () => {
++      const insert = (columns: string, values: string) =>
++        actingAs(on.requester.personId, (tx) =>
++          tx.$executeRawUnsafe(
++            `INSERT INTO requisitions
++               (company_id, requester_person_id, cost_center_id, justification, ${columns})
++             VALUES ('${companyId}', '${on.requester.personId}', '${on.costCenterId}', 'x', ${values})`,
++          ),
++        );
++      await expect(
++        insert('status, approval_route', `'SUBMITTED', 'APPROVER'`),
++      ).rejects.toThrow(RLS);
++      await expect(
++        insert(
++          'status, approval_route, decision_note',
++          `'APPROVED', 'UNDER_THRESHOLD', 'x'`,
++        ),
++      ).rejects.toThrow(RLS);
++      await expect(insert('approval_route', `'APPROVER'`)).rejects.toThrow(
++        /requisitions_decision_check/,
++      );
++      expect(await insert('status', `'DRAFT'`)).toBe(1);
++    });
++
++    it('counts a line added while the requisition is being submitted, or refuses it', async () => {
++      const lineFirst = await on.draft(requester, 50);
++      let submit: Promise<unknown> = Promise.resolve();
++      await actingAs(on.requester.personId, async (tx) => {
++        await addLine(tx, lineFirst.id, 150);
++        submit = update(
++          on.requester.personId,
++          lineFirst.id,
++          `status = 'SUBMITTED'`,
++        );
++        await blocked();
++      });
++      await submit;
++      expect(await read(lineFirst.id)).toMatchObject({
++        totalMinor: 200,
++        approvalRoute: 'ADMIN',
++      });
++
++      const submitFirst = await on.draft(requester, 50);
++      let line: Promise<unknown> = Promise.resolve();
++      await actingAs(on.requester.personId, async (tx) => {
++        await tx.$executeRaw`UPDATE requisitions SET status = 'SUBMITTED'
++          WHERE id = ${submitFirst.id}::uuid`;
++        line = expect(
++          actingAs(on.requester.personId, (other) =>
++            addLine(other, submitFirst.id, 150),
++          ),
++        ).rejects.toThrow(RLS);
++        await blocked();
++      });
++      await line;
++      expect(await read(submitFirst.id)).toMatchObject({
++        totalMinor: 50,
++        approvalRoute: 'UNDER_THRESHOLD',
++      });
++    });
++  });
++
++  describe('approval rules', () => {
++    const insert = (personId: string, companyId: string, role = 'ADMIN') =>
++      actingAs(personId, (tx) =>
++        tx.$executeRawUnsafe(
++          `INSERT INTO approval_rules (company_id, threshold_minor, required_role)
++           VALUES ('${companyId}', 1, '${role}')`,
++        ),
++      );
++
++    it('are added and deleted by admins of the company, and changed by nobody', async () => {
++      await expect(insert(on.requester.personId, companyId)).rejects.toThrow(
++        RLS,
++      );
++      await expect(insert(on.approver.personId, companyId)).rejects.toThrow(
++        RLS,
++      );
++      await expect(insert(on.admin.personId, COMPANY.sek)).rejects.toThrow(RLS);
++      await expect(
++        actingAs(on.admin.personId, (tx) =>
++          tx.approvalRule.updateMany({ data: { thresholdMinor: 1 } }),
++        ),
++      ).rejects.toThrow(DENIED);
++      const { count } = await actingAs(on.approver.personId, (tx) =>
++        tx.approvalRule.deleteMany({}),
++      );
++      expect(count).toBe(0);
++      const rules = (await admin.listApprovalRules(companyId))
++        .body as ApprovalRule[];
++      expect(rules.map((r) => r.thresholdMinor)).toEqual([100, 200]);
++    });
++
++    it('name only a role that approves', async () => {
++      for (const role of ['BUYER', 'REQUESTER']) {
++        await expect(
++          insert(on.admin.personId, companyId, role),
++        ).rejects.toThrow(/approval_rules_required_role_check/);
++      }
++    });
++  });
++
++  it('shows an approver the requester of what they see, and no one else', async () => {
++    const { actor, personId } = await on.join('REQUESTER');
++    const names = () =>
++      actingAs(on.approver.personId, (tx) =>
++        tx.person.count({ where: { id: personId } }),
++      );
++    const { id } = await on.submitted(actor, 200);
++    expect(await names()).toBe(0);
++    const { id: visible } = await on.submitted(actor, 100);
++    expect(await names()).toBe(1);
++    await actor.cancelRequisition(companyId, visible).expect(200);
++    expect(await names()).toBe(0);
++    expect((await read(id)).status).toBe('SUBMITTED');
++  });
++});
+diff --git a/apps/api/test/http/approvals.spec.ts b/apps/api/test/http/approvals.spec.ts
+new file mode 100644
+index 0000000..8c7c97e
+--- /dev/null
++++ b/apps/api/test/http/approvals.spec.ts
+@@ -0,0 +1,434 @@
++import type { INestApplication } from '@nestjs/common';
++import type { Requisition } from '@procurely/shared-types';
++import { PERSON } from '../../prisma/seed-data';
++import { type ApprovalsFixture, approvalsFixture } from '../support/approvals';
++import { type Actor, startApp } from './harness';
++
++describe('approving and rejecting requisitions', () => {
++  let app: INestApplication;
++  let on: ApprovalsFixture;
++  let companyId: string;
++  let requester: Actor;
++  let approver: Actor;
++  let buyer: Actor;
++  let admin: Actor;
++  beforeAll(async () => {
++    app = await startApp();
++    on = await approvalsFixture(app);
++    ({ companyId } = on);
++    requester = on.requester.actor;
++    approver = on.approver.actor;
++    buyer = on.buyer.actor;
++    admin = on.admin.actor;
++  });
++  afterEach(() => on.setRules());
++  afterAll(() => app.close());
++
++  const read = async (actor: Actor, id: string) =>
++    (await actor.getRequisition(companyId, id).expect(200)).body as Requisition;
++  const idsSeenBy = async (actor: Actor) =>
++    (
++      (await actor.listRequisitions(companyId).expect(200))
++        .body as Requisition[]
++    ).map((r) => r.id);
++
++  describe('the route picked on submit', () => {
++    it('is the role of the highest rule at or below the total', async () => {
++      await on.setRules(
++        [50000, 'APPROVER'],
++        [100000, 'ADMIN'],
++        [200000, 'APPROVER'],
++      );
++      for (const [amounts, approvalRoute] of [
++        [[50000], 'APPROVER'],
++        [[99999], 'APPROVER'],
++        [[60000, 40000], 'ADMIN'],
++        [[199999], 'ADMIN'],
++        [[200000], 'APPROVER'],
++        // More than an integer column holds.
++        [[2 ** 31 - 1, 2 ** 31 - 1], 'APPROVER'],
++      ] as const) {
++        expect(await on.submitted(requester, ...amounts)).toMatchObject({
++          status: 'SUBMITTED',
++          approvalRoute,
++          decisionNote: null,
++          actions: ['cancel'],
++        });
++      }
++    });
++
++    it('approves at once below every rule, and says why', async () => {
++      await on.setRules([50000, 'ADMIN'], [70000, 'APPROVER']);
++      const approved = await on.submitted(requester, 49999);
++      expect(approved).toMatchObject({
++        status: 'APPROVED',
++        approvalRoute: 'UNDER_THRESHOLD',
++        decisionNote:
++          "Approved automatically: the total of 499.99 EUR is under the company's lowest approval threshold of 500.00 EUR.",
++        totalMinor: 49999,
++        actions: [],
++      });
++      expect(await read(requester, approved.id)).toEqual(approved);
++
++      await on.setRules([123456705, 'ADMIN']);
++      expect((await on.submitted(requester, 5)).decisionNote).toBe(
++        "Approved automatically: the total of 0.05 EUR is under the company's lowest approval threshold of 1234567.05 EUR.",
++      );
++    });
++
++    it('uses the company’s own rules and currency', async () => {
++      await on.setRules([1, 'APPROVER']);
++      const other = await approvalsFixture(app, 'SEK');
++      await other.setRules([30000, 'APPROVER']);
++      const small = await other.submitted(other.requester.actor, 27900);
++      const large = await other.submitted(other.requester.actor, 30000);
++      expect(small.decisionNote).toBe(
++        "Approved automatically: the total of 279.00 SEK is under the company's lowest approval threshold of 300.00 SEK.",
++      );
++      expect(large.approvalRoute).toBe('APPROVER');
++
++      // An approver there who is a requester here sees it only there.
++      const both = other.approver.actor;
++      await on.join('REQUESTER', other.approver.email);
++      const seen = await both.listRequisitions(other.companyId).expect(200);
++      expect(seen.body).toEqual([{ ...large, actions: ['approve', 'reject'] }]);
++      expect(await idsSeenBy(both)).toEqual([]);
++      await both.approveRequisition(companyId, large.id).expect(403);
++      // Approvers and admins from here reach it through neither company.
++      for (const actor of [approver, admin]) {
++        for (const company of [companyId, other.companyId]) {
++          await actor.getRequisition(company, large.id).expect(404);
++          await actor.approveRequisition(company, large.id).expect(404);
++        }
++      }
++      await both.approveRequisition(other.companyId, large.id).expect(200);
++    });
++
++    it('leaves a company without rules to its admins', async () => {
++      const { id } = await on.submitted(requester, 100);
++      expect(await read(requester, id)).toMatchObject({
++        status: 'SUBMITTED',
++        approvalRoute: 'NO_RULES',
++      });
++      await approver.approveRequisition(companyId, id).expect(404);
++      await admin.approveRequisition(companyId, id).expect(200);
++    });
++
++    it('stays fixed when the rules change later', async () => {
++      await on.setRules([100, 'APPROVER']);
++      const waiting = await on.submitted(requester, 100);
++      const approved = await on.submitted(requester, 99);
++      await on.setRules([0, 'ADMIN']);
++      expect(await read(requester, waiting.id)).toEqual(waiting);
++      expect(await read(requester, approved.id)).toEqual(approved);
++      await approver.approveRequisition(companyId, waiting.id).expect(200);
++    });
++  });
++
++  describe('deciding', () => {
++    beforeEach(() => on.setRules([100, 'APPROVER'], [200, 'ADMIN']));
++
++    it('approves with a trimmed comment, none when it is blank or absent', async () => {
++      for (const [body, decisionNote] of [
++        [{ comment: '  Go ahead  ' }, 'Go ahead'],
++        [{ comment: '   ' }, null],
++        [{}, null],
++        [undefined, null],
++      ] as const) {
++        const before = await on.submitted(requester, 100);
++        const res = await approver
++          .approveRequisition(companyId, before.id, body)
++          .expect(200);
++        const outcome = { status: 'APPROVED', decisionNote, actions: [] };
++        expect(res.body).toEqual({ ...before, ...outcome });
++        expect(await read(requester, before.id)).toEqual({
++          ...before,
++          ...outcome,
++        });
++      }
++    });
++
++    it('rejects with a trimmed reason', async () => {
++      const before = await on.submitted(requester, 200);
++      const res = await admin
++        .rejectRequisition(companyId, before.id, { reason: ' Too expensive ' })
++        .expect(200);
++      const after = {
++        ...before,
++        status: 'REJECTED',
++        decisionNote: 'Too expensive',
++        actions: [],
++      };
++      expect(res.body).toEqual(after);
++      expect(await read(requester, before.id)).toEqual(after);
++    });
++
++    it('needs a reason to reject, and text in both', async () => {
++      const { id } = await on.submitted(requester, 100);
++      for (const body of [
++        undefined,
++        {},
++        { reason: '' },
++        { reason: '  ' },
++        { reason: null },
++        { reason: 5 },
++        { comment: 'Wrong field' },
++      ]) {
++        await approver.rejectRequisition(companyId, id, body).expect(400);
++      }
++      for (const comment of [null, 5, true, ['yes']]) {
++        await approver
++          .approveRequisition(companyId, id, { comment })
++          .expect(400);
++      }
++      expect((await read(requester, id)).status).toBe('SUBMITTED');
++      expect((await on.auditOf(id))[0].action).toBe('requisition.submitted');
++    });
++
++    it('offers approve and reject only to those who may decide now', async () => {
++      const forApprovers = await on.submitted(requester, 100);
++      const forAdmins = await on.submitted(requester, 200);
++      const draft = await on.draft(requester, 100);
++      const actions = async (actor: Actor, id: string) =>
++        (await read(actor, id)).actions;
++      const deciding = ['approve', 'reject'];
++      expect(await actions(approver, forApprovers.id)).toEqual(deciding);
++      expect(await actions(admin, forApprovers.id)).toEqual(deciding);
++      expect(await actions(admin, forAdmins.id)).toEqual(deciding);
++      expect(await actions(requester, forApprovers.id)).toEqual(['cancel']);
++      expect(await actions(admin, draft.id)).toEqual([]);
++    });
++
++    it('refuses to let anyone decide their own, admins included', async () => {
++      const newApprover = await on.join('REQUESTER');
++      const theirs = await on.submitted(newApprover.actor, 100);
++      await newApprover.become('APPROVER');
++      for (const [actor, own] of [
++        [admin, await on.submitted(admin, 100)],
++        [admin, await on.submitted(admin, 200)],
++        [newApprover.actor, theirs],
++        [requester, await on.submitted(requester, 100)],
++      ] as const) {
++        await actor.approveRequisition(companyId, own.id).expect(403);
++        await actor
++          .rejectRequisition(companyId, own.id, { reason: 'No' })
++          .expect(403);
++        expect(await read(actor, own.id)).toEqual(own);
++        expect(own.actions).toEqual(['cancel']);
++      }
++      await approver.approveRequisition(companyId, theirs.id).expect(200);
++    });
++
++    it('answers 403 to requesters and buyers, 404 to those who cannot see it', async () => {
++      const forApprovers = await on.submitted(requester, 100);
++      const forAdmins = await on.submitted(requester, 200);
++      const draft = await on.draft(requester, 100);
++      const rita = (await on.join('REQUESTER')).actor;
++      const deactivated = await on.join('APPROVER');
++      await admin
++        .updateMember(companyId, deactivated.membershipId, { active: false })
++        .expect(200);
++      const outsiders = [
++        deactivated.actor,
++        await on.as(PERSON.erik),
++        await on.as(PERSON.nomad),
++      ];
++      for (const [actor, id, status] of [
++        [rita, forApprovers.id, 403],
++        [buyer, forApprovers.id, 403],
++        [buyer, forAdmins.id, 403],
++        [approver, forAdmins.id, 404],
++        [approver, draft.id, 404],
++        ...outsiders.map((o) => [o, forApprovers.id, 404] as const),
++      ] as const) {
++        await actor.approveRequisition(companyId, id).expect(status);
++        await actor
++          .rejectRequisition(companyId, id, { reason: 'No' })
++          .expect(status);
++      }
++      for (const before of [forApprovers, forAdmins, draft]) {
++        expect(await read(requester, before.id)).toEqual(before);
++      }
++    });
++
++    it('treats approved and rejected as final, and decides no draft or cancelled one', async () => {
++      const approved = await on.submitted(requester, 100);
++      await approver.approveRequisition(companyId, approved.id).expect(200);
++      const rejected = await on.submitted(requester, 100);
++      await approver
++        .rejectRequisition(companyId, rejected.id, { reason: 'No' })
++        .expect(200);
++      const automatic = await on.submitted(requester, 99);
++      const cancelled = await on.submitted(requester, 100);
++      await requester.cancelRequisition(companyId, cancelled.id).expect(200);
++      const draft = await on.draft(requester, 100);
++
++      const entries = (await on.auditLog()).length;
++      for (const { id } of [approved, rejected]) {
++        await approver.approveRequisition(companyId, id).expect(409);
++      }
++      for (const { id } of [approved, rejected, automatic]) {
++        await requester.cancelRequisition(companyId, id).expect(409);
++      }
++      for (const { id } of [approved, rejected, automatic, cancelled, draft]) {
++        await admin.approveRequisition(companyId, id).expect(409);
++        await admin
++          .rejectRequisition(companyId, id, { reason: 'No' })
++          .expect(409);
++      }
++      const res = await admin
++        .approveRequisition(companyId, approved.id)
++        .expect(409);
++      expect(res.body.message).toBe(
++        'An approved requisition cannot be approved',
++      );
++      expect((await read(requester, rejected.id)).decisionNote).toBe('No');
++      expect(await on.auditLog()).toHaveLength(entries);
++    });
++
++    it('accepts one of several decisions made at the same moment', async () => {
++      const second = (await on.join('APPROVER')).actor;
++      for (let round = 0; round < 4; round++) {
++        const { id } = await on.submitted(requester, 100);
++        const results = await Promise.all([
++          approver.approveRequisition(companyId, id, { comment: 'approver' }),
++          approver.approveRequisition(companyId, id, { comment: 'approver' }),
++          second.approveRequisition(companyId, id, { comment: 'second' }),
++          admin.rejectRequisition(companyId, id, { reason: 'admin' }),
++          requester.cancelRequisition(companyId, id),
++        ]);
++        const won = results.filter((r) => r.status === 200);
++        expect(won).toHaveLength(1);
++        for (const lost of results.filter((r) => r.status !== 200)) {
++          // An approver no longer sees a requisition that someone else decided.
++          expect([404, 409]).toContain(lost.status);
++        }
++        const { status, decisionNote } = await read(requester, id);
++        expect(won[0].body).toMatchObject({ status, decisionNote });
++        expect(await on.auditOf(id)).toHaveLength(3);
++      }
++    });
++  });
++
++  describe('who sees what', () => {
++    it('shows an approver their own, those waiting for an approver and those they decided', async () => {
++      await on.setRules([100, 'APPROVER'], [200, 'ADMIN']);
++      const { actor: ann, become } = await on.join('REQUESTER');
++      const own = [
++        await on.draft(ann, 100),
++        await on.submitted(ann, 200),
++        await on.submitted(ann, 50),
++      ].map((r) => r.id);
++      await become('APPROVER');
++      const waiting = await on.submitted(requester, 100);
++      const decidedByAnn = await on.submitted(requester, 100);
++      await ann.approveRequisition(companyId, decidedByAnn.id).expect(200);
++      const hidden = [
++        await on.draft(requester, 100),
++        await on.submitted(requester, 200),
++        await on.submitted(requester, 50),
++        await on.submitted(requester, 100),
++        await on.submitted(requester, 100),
++      ].map((r) => r.id);
++      await approver.approveRequisition(companyId, hidden[3]).expect(200);
++      await requester.cancelRequisition(companyId, hidden[4]).expect(200);
++
++      const seen = await idsSeenBy(ann);
++      expect(seen).toEqual(
++        expect.arrayContaining([...own, waiting.id, decidedByAnn.id]),
++      );
++      for (const id of hidden) {
++        expect(seen).not.toContain(id);
++        await ann.getRequisition(companyId, id).expect(404);
++      }
++      expect(await read(ann, waiting.id)).toEqual({
++        ...waiting,
++        requesterName: 'Joined as REQUESTER',
++        totalMinor: 100,
++        lines: [expect.objectContaining({ quantity: 100, amountMinor: 100 })],
++        actions: ['approve', 'reject'],
++      });
++      expect((await read(ann, decidedByAnn.id)).requesterName).toBe(
++        'Joined as REQUESTER',
++      );
++      expect(await idsSeenBy(buyer)).toEqual([]);
++      expect(await idsSeenBy(requester)).not.toContain(own[0]);
++      expect(await idsSeenBy(admin)).toEqual(
++        expect.arrayContaining([...own, ...hidden, waiting.id]),
++      );
++    });
++
++    it('lets an approver finish requisitions from before they became one, but raise no more', async () => {
++      await on.setRules([100, 'APPROVER']);
++      const { actor, become } = await on.join('REQUESTER');
++      const { id } = await on.draft(actor, 100);
++      await become('APPROVER');
++      const body = {
++        costCenterId: on.costCenterId,
++        justification: 'Changed',
++        lines: [{ catalogItemId: on.centId, quantity: 150 }],
++      };
++      await actor.updateRequisition(companyId, id, body).expect(200);
++      const res = await actor.submitRequisition(companyId, id).expect(200);
++      expect(res.body).toMatchObject({
++        approvalRoute: 'APPROVER',
++        totalMinor: 150,
++        actions: ['cancel'],
++      });
++      await actor.cancelRequisition(companyId, id).expect(200);
++      await actor.createRequisition(companyId, body).expect(403);
++    });
++  });
++
++  describe('audit entries', () => {
++    it('records a decision with its route and note', async () => {
++      await on.setRules([100, 'APPROVER']);
++      const approved = await on.submitted(requester, 100);
++      await approver.approveRequisition(companyId, approved.id).expect(200);
++      const rejected = await on.submitted(requester, 100);
++      await admin
++        .rejectRequisition(companyId, rejected.id, { reason: ' No budget ' })
++        .expect(200);
++      expect((await on.auditOf(approved.id))[0]).toMatchObject({
++        action: 'requisition.approved',
++        entityType: 'requisition',
++        actorPersonId: on.approver.personId,
++        details: {
++          from: 'SUBMITTED',
++          to: 'APPROVED',
++          approvalRoute: 'APPROVER',
++          note: null,
++        },
++      });
++      expect((await on.auditOf(rejected.id))[0]).toMatchObject({
++        action: 'requisition.rejected',
++        actorPersonId: on.admin.personId,
++        details: {
++          from: 'SUBMITTED',
++          to: 'REJECTED',
++          approvalRoute: 'APPROVER',
++          note: 'No budget',
++        },
++      });
++    });
++
++    it('lists the automatic approval before the submit it followed, every time', async () => {
++      await on.setRules([100, 'APPROVER']);
++      for (let round = 0; round < 10; round++) {
++        const { id, decisionNote } = await on.submitted(requester, 99);
++        const [newest, submit, created] = await on.auditOf(id);
++        expect(newest).toMatchObject({
++          action: 'requisition.auto_approved',
++          entityType: 'requisition',
++          actorPersonId: on.requester.personId,
++          details: { totalMinor: 99, note: decisionNote },
++        });
++        expect(submit).toMatchObject({
++          action: 'requisition.submitted',
++          details: { from: 'DRAFT', to: 'APPROVED' },
++        });
++        expect(created.action).toBe('requisition.created');
++      }
++    });
++  });
++});
+diff --git a/apps/api/test/http/harness.ts b/apps/api/test/http/harness.ts
+index 17b76a8..a68f72e 100644
+--- a/apps/api/test/http/harness.ts
++++ b/apps/api/test/http/harness.ts
+@@ -130,4 +130,24 @@ export class Actor {
+   cancelRequisition(companyId: string, id: string) {
+     return this.call('post', `/requisitions/${id}/cancel`, companyId);
+   }
++  /** Sends no body at all unless one is given. */
++  approveRequisition(companyId: string, id: string, body?: object) {
++    return this.call('post', `/requisitions/${id}/approve`, companyId).send(
++      body,
++    );
++  }
++  rejectRequisition(companyId: string, id: string, body?: object) {
++    return this.call('post', `/requisitions/${id}/reject`, companyId).send(
++      body,
++    );
++  }
++  listApprovalRules(companyId: string) {
++    return this.call('get', '/approval-rules', companyId);
++  }
++  createApprovalRule(companyId: string, body: object) {
++    return this.call('post', '/approval-rules', companyId).send(body);
++  }
++  deleteApprovalRule(companyId: string, id: string) {
++    return this.call('delete', `/approval-rules/${id}`, companyId);
++  }
+ }
+diff --git a/apps/api/test/http/requisitions.spec.ts b/apps/api/test/http/requisitions.spec.ts
+index 25d04b2..36dd286 100644
+--- a/apps/api/test/http/requisitions.spec.ts
++++ b/apps/api/test/http/requisitions.spec.ts
+@@ -70,6 +70,8 @@ describe('requisitions', () => {
+         costCenterId: null,
+         justification: '',
+         status: 'DRAFT',
++        approvalRoute: null,
++        decisionNote: null,
+         lines: [],
+         totalMinor: 0,
+         actions: ['edit', 'submit', 'cancel'],
+@@ -113,6 +115,8 @@ describe('requisitions', () => {
+         .expect(200);
+       expect(submitted.body).toMatchObject({
+         status: 'SUBMITTED',
++        approvalRoute: 'NO_RULES',
++        decisionNote: null,
+         totalMinor: 127397,
+         actions: ['cancel'],
+       });
+@@ -437,7 +441,7 @@ describe('requisitions', () => {
+       await alice.getRequisition(COMPANY.main, own.id).expect(404);
+     });
+ 
+-    it('shows buyers and approvers nothing and lets them raise nothing', async () => {
++    it('shows buyers and approvers no one else’s draft and lets them raise nothing', async () => {
+       const alices = await draftOf(await as(PERSON.alice));
+       for (const person of [PERSON.carol, PERSON.bob]) {
+         const actor = await as(person);
+@@ -510,7 +514,7 @@ describe('requisitions', () => {
+           )
+           .then((rows) => rows[0].n);
+ 
+-      it('hides every requisition and line from buyers and approvers', async () => {
++      it('hides others’ drafts and their lines from buyers and approvers', async () => {
+         await draftOf(await as(PERSON.alice));
+         for (const person of [PERSON.carol, PERSON.bob]) {
+           await actingAs(person, async (tx) => {
+diff --git a/apps/api/test/support/approvals.ts b/apps/api/test/support/approvals.ts
+new file mode 100644
+index 0000000..0dcd6bf
+--- /dev/null
++++ b/apps/api/test/support/approvals.ts
+@@ -0,0 +1,146 @@
++import { randomUUID } from 'node:crypto';
++import type { INestApplication } from '@nestjs/common';
++import { PrismaClient } from '@prisma/client';
++import type {
++  ApprovalRole,
++  ApprovalRule,
++  AuditEntry,
++  Member,
++  Requisition,
++  Role,
++} from '@procurely/shared-types';
++import { Actor } from '../http/harness';
++
++/** A new company with one admin. Only the database owner can create one. */
++async function createCompany(currency: string) {
++  const owner = new PrismaClient({ datasourceUrl: process.env.DIRECT_URL });
++  try {
++    const company = await owner.company.create({
++      data: { name: `Approvals ${currency}`, currency },
++    });
++    const admin = await owner.person.create({
++      data: { email: `${randomUUID()}@procurely.test`, name: 'Adam Admin' },
++    });
++    await owner.membership.create({
++      data: { companyId: company.id, personId: admin.id, role: 'ADMIN' },
++    });
++    return { companyId: company.id, adminId: admin.id };
++  } finally {
++    await owner.$disconnect();
++  }
++}
++
++/**
++ * A company of its own, with a person in each role, its approval rules and requisitions of any
++ * total. Other suites expect the seeded companies to have no rules and nothing to approve.
++ */
++export async function approvalsFixture(
++  app: INestApplication,
++  currency = 'EUR',
++) {
++  const { companyId, adminId } = await createCompany(currency);
++  const as = (personId: string) => Actor.signIn(app, personId);
++  const admin = await as(adminId);
++
++  /** A new member; `become` changes their role. */
++  async function join(role: Role, email = `${randomUUID()}@procurely.test`) {
++    const { id, personId } = (
++      await admin
++        .inviteMember(companyId, { email, name: `Joined as ${role}`, role })
++        .expect(201)
++    ).body as Member;
++    return {
++      membershipId: id,
++      personId,
++      email,
++      actor: await as(personId),
++      become: (next: Role) =>
++        admin.updateMember(companyId, id, { role: next }).expect(200),
++    };
++  }
++  const requester = await join('REQUESTER');
++  const approver = await join('APPROVER');
++  const buyer = await join('BUYER');
++
++  const costCenterId = (
++    await admin
++      .createCostCenter(companyId, { code: 'OPS', name: 'Operations' })
++      .expect(201)
++  ).body.id as string;
++  const supplierId = (
++    await admin.createSupplier(companyId, { name: 'Penny Store' }).expect(201)
++  ).body.id as string;
++  // One minor unit each, so a line's quantity is its amount.
++  const centId = (
++    await admin
++      .createCatalogItem(companyId, {
++        supplierId,
++        name: 'One cent',
++        unitPriceMinor: 1,
++      })
++      .expect(201)
++  ).body.id as string;
++
++  /** Replaces the company's rules. */
++  async function setRules(...rules: [number, ApprovalRole][]) {
++    const old = (await admin.listApprovalRules(companyId).expect(200))
++      .body as ApprovalRule[];
++    for (const { id } of old) {
++      await admin.deleteApprovalRule(companyId, id).expect(204);
++    }
++    for (const [thresholdMinor, requiredRole] of rules) {
++      await admin
++        .createApprovalRule(companyId, { thresholdMinor, requiredRole })
++        .expect(201);
++    }
++  }
++
++  /** A complete draft with one line per amount. */
++  async function draft(actor: Actor, ...amounts: number[]) {
++    const res = await actor
++      .createRequisition(companyId, {
++        costCenterId,
++        justification: 'Needed for the office',
++        lines: amounts.map((quantity) => ({
++          catalogItemId: centId,
++          quantity,
++        })),
++      })
++      .expect(201);
++    return res.body as Requisition;
++  }
++
++  async function submitted(actor: Actor, ...amounts: number[]) {
++    const { id } = await draft(actor, ...amounts);
++    const res = await actor.submitRequisition(companyId, id).expect(200);
++    return res.body as Requisition;
++  }
++
++  async function auditLog() {
++    return (await admin.auditLog(companyId).expect(200)).body as AuditEntry[];
++  }
++
++  /** As the audit log lists them: newest first. */
++  async function auditOf(entityId: string) {
++    return (await auditLog()).filter((e) => e.entityId === entityId);
++  }
++
++  return {
++    companyId,
++    requester,
++    approver,
++    buyer,
++    admin: { personId: adminId, actor: admin },
++    as,
++    costCenterId,
++    centId,
++    setRules,
++    draft,
++    submitted,
++    join,
++    auditLog,
++    auditOf,
++  };
++}
++
++export type ApprovalsFixture = Awaited<ReturnType<typeof approvalsFixture>>;
+diff --git a/apps/mobile/src/api/client.test.ts b/apps/mobile/src/api/client.test.ts
+index 12c45e4..6dae193 100644
+--- a/apps/mobile/src/api/client.test.ts
++++ b/apps/mobile/src/api/client.test.ts
+@@ -118,6 +118,56 @@ describe('createApi writes', () => {
+     );
+   });
+ 
++  it('sends a decision with its note to the requisition', async () => {
++    const fetchFn = jest.fn(async () => jsonResponse({}));
++    const api = createApi('http://api.test', fetchFn);
++    await api.approveRequisition('tok', 'c', 'r-1', { comment: 'Fine' });
++    await api.rejectRequisition('tok', 'c', 'r-1', { reason: 'Too much' });
++    expect(fetchFn).toHaveBeenNthCalledWith(
++      1,
++      'http://api.test/requisitions/r-1/approve',
++      expect.objectContaining({
++        method: 'POST',
++        body: JSON.stringify({ comment: 'Fine' }),
++      }),
++    );
++    expect(fetchFn).toHaveBeenNthCalledWith(
++      2,
++      'http://api.test/requisitions/r-1/reject',
++      expect.objectContaining({
++        method: 'POST',
++        body: JSON.stringify({ reason: 'Too much' }),
++      }),
++    );
++  });
++
++  it('lists, creates and deletes approval rules in the named company', async () => {
++    const fetchFn = jest.fn(async () => jsonResponse({}));
++    const api = createApi('http://api.test', fetchFn);
++    const rule = { thresholdMinor: 50000, requiredRole: 'APPROVER' } as const;
++    await api.approvalRules('tok', 'company-1');
++    await api.createApprovalRule('tok', 'company-1', rule);
++    await api.deleteApprovalRule('tok', 'company-1', 'rule-1');
++    expect(fetchFn).toHaveBeenNthCalledWith(
++      1,
++      'http://api.test/approval-rules',
++      expect.objectContaining({
++        method: 'GET',
++        headers: { authorization: 'Bearer tok', [COMPANY_HEADER]: 'company-1' },
++      }),
++    );
++    expect(fetchFn).toHaveBeenNthCalledWith(
++      2,
++      'http://api.test/approval-rules',
++      expect.objectContaining({ method: 'POST', body: JSON.stringify(rule) }),
++    );
++    expect(fetchFn).toHaveBeenNthCalledWith(
++      3,
++      'http://api.test/approval-rules/rule-1',
++      expect.objectContaining({ method: 'DELETE' }),
++    );
++  });
++
+   it('invites and updates a member in the named company', async () => {
+     const fetchFn = jest.fn(async () => jsonResponse({}));
+     const api = createApi('http://api.test', fetchFn);
+diff --git a/apps/mobile/src/api/client.ts b/apps/mobile/src/api/client.ts
+index d5d7c18..7a76aa4 100644
+--- a/apps/mobile/src/api/client.ts
++++ b/apps/mobile/src/api/client.ts
+@@ -1,9 +1,12 @@
+ import {
+   COMPANY_HEADER,
++  type ApprovalRule,
++  type ApproveRequisitionRequest,
+   type AuthOptions,
+   type CatalogItem,
+   type CompanyMembership,
+   type CostCenter,
++  type CreateApprovalRuleRequest,
+   type CreateCatalogItemRequest,
+   type CreateCostCenterRequest,
+   type CreateSupplierRequest,
+@@ -12,6 +15,7 @@ import {
+   type InviteMemberRequest,
+   type MeResponse,
+   type Member,
++  type RejectRequisitionRequest,
+   type Requisition,
+   type SaveRequisitionRequest,
+   type SessionResponse,
+@@ -83,7 +87,10 @@ export interface Api {
+     companyId: string,
+     id: string,
+   ): Promise<void>;
+-  /** The person's own requisitions; an admin gets every one of the company. */
++  /**
++   * The person's own requisitions; an admin gets every one of the company, an approver also those
++   * routed to approvers and those they decided.
++   */
+   requisitions(token: string, companyId: string): Promise<Requisition[]>;
+   createRequisition(
+     token: string,
+@@ -107,6 +114,30 @@ export interface Api {
+     companyId: string,
+     id: string,
+   ): Promise<Requisition>;
++  approveRequisition(
++    token: string,
++    companyId: string,
++    id: string,
++    body: ApproveRequisitionRequest,
++  ): Promise<Requisition>;
++  rejectRequisition(
++    token: string,
++    companyId: string,
++    id: string,
++    body: RejectRequisitionRequest,
++  ): Promise<Requisition>;
++  /** Lowest threshold first. */
++  approvalRules(token: string, companyId: string): Promise<ApprovalRule[]>;
++  createApprovalRule(
++    token: string,
++    companyId: string,
++    body: CreateApprovalRuleRequest,
++  ): Promise<ApprovalRule>;
++  deleteApprovalRule(
++    token: string,
++    companyId: string,
++    id: string,
++  ): Promise<void>;
+   /** Admins see the whole roster. Anyone else sees at most their own membership. */
+   members(token: string, companyId: string): Promise<Member[]>;
+   inviteMember(
+@@ -235,6 +266,16 @@ export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
+       post(token, companyId, `/requisitions/${id}/submit`),
+     cancelRequisition: (token, companyId, id) =>
+       post(token, companyId, `/requisitions/${id}/cancel`),
++    approveRequisition: (token, companyId, id, body) =>
++      post(token, companyId, `/requisitions/${id}/approve`, body),
++    rejectRequisition: (token, companyId, id, body) =>
++      post(token, companyId, `/requisitions/${id}/reject`, body),
++    approvalRules: (token, companyId) =>
++      get(token, companyId, '/approval-rules'),
++    createApprovalRule: (token, companyId, body) =>
++      post(token, companyId, '/approval-rules', body),
++    deleteApprovalRule: (token, companyId, id) =>
++      del(token, companyId, `/approval-rules/${id}`),
+     members: (token, companyId) => get(token, companyId, '/members'),
+     inviteMember: (token, companyId, body) =>
+       post(token, companyId, '/members', body),
+diff --git a/apps/mobile/src/api/query-keys.ts b/apps/mobile/src/api/query-keys.ts
+index 7e41d19..ff4ac0a 100644
+--- a/apps/mobile/src/api/query-keys.ts
++++ b/apps/mobile/src/api/query-keys.ts
+@@ -17,6 +17,8 @@ export const queryKeys = {
+     ['company', companyId, 'catalog-items'] as const,
+   requisitions: (companyId: string) =>
+     ['company', companyId, 'requisitions'] as const,
++  approvalRules: (companyId: string) =>
++    ['company', companyId, 'approval-rules'] as const,
+   members: (companyId: string) => ['company', companyId, 'members'] as const,
+ };
+ 
+diff --git a/apps/mobile/src/app/_layout.tsx b/apps/mobile/src/app/_layout.tsx
+index 39f8a22..6058133 100644
+--- a/apps/mobile/src/app/_layout.tsx
++++ b/apps/mobile/src/app/_layout.tsx
+@@ -49,6 +49,11 @@ function Routes() {
+         <Stack.Screen name="suppliers" options={{ title: 'Suppliers' }} />
+         <Stack.Screen name="catalog" options={{ title: 'Catalog' }} />
+         <Stack.Screen name="requisitions" options={{ title: 'Requisitions' }} />
++        <Stack.Screen name="approvals" options={{ title: 'Approvals' }} />
++        <Stack.Screen
++          name="approval-rules"
++          options={{ title: 'Approval rules' }}
++        />
+         <Stack.Screen name="members" options={{ title: 'Members' }} />
+       </Stack.Protected>
+       <Stack.Protected guard={!signedIn}>
+diff --git a/apps/mobile/src/app/approval-rules.tsx b/apps/mobile/src/app/approval-rules.tsx
+new file mode 100644
+index 0000000..f5221ae
+--- /dev/null
++++ b/apps/mobile/src/app/approval-rules.tsx
+@@ -0,0 +1 @@
++export { ApprovalRulesScreen as default } from '../screens/approval-rules-screen';
+diff --git a/apps/mobile/src/app/approvals.tsx b/apps/mobile/src/app/approvals.tsx
+new file mode 100644
+index 0000000..fba16b1
+--- /dev/null
++++ b/apps/mobile/src/app/approvals.tsx
+@@ -0,0 +1 @@
++export { ApprovalsScreen as default } from '../screens/approvals-screen';
+diff --git a/apps/mobile/src/components/role-choice.tsx b/apps/mobile/src/components/role-choice.tsx
+new file mode 100644
+index 0000000..2e5627c
+--- /dev/null
++++ b/apps/mobile/src/components/role-choice.tsx
+@@ -0,0 +1,49 @@
++import type { Role } from '@procurely/shared-types';
++import { Text, View } from 'react-native';
++import { Button, styles } from './ui';
++
++export function roleLabel(role: Role): string {
++  switch (role) {
++    case 'REQUESTER':
++      return 'Requester';
++    case 'APPROVER':
++      return 'Approver';
++    case 'BUYER':
++      return 'Buyer';
++    case 'ADMIN':
++      return 'Admin';
++    default: {
++      const unhandled: never = role;
++      return unhandled;
++    }
++  }
++}
++
++/** Picks one of `roles`. With `memberName`, the buttons name whose role they set. */
++export function RoleChoice<R extends Role>(props: {
++  roles: readonly R[];
++  value: R;
++  onChange: (role: R) => void;
++  memberName?: string;
++}) {
++  return (
++    <View style={{ gap: 4 }}>
++      <Text style={styles.muted}>Role</Text>
++      <View style={styles.row}>
++        {props.roles.map((role) => (
++          <Button
++            key={role}
++            label={roleLabel(role)}
++            accessibilityLabel={
++              props.memberName
++                ? `Set ${props.memberName} to ${roleLabel(role)}`
++                : `Role ${roleLabel(role)}`
++            }
++            selected={role === props.value}
++            onPress={() => props.onChange(role)}
++          />
++        ))}
++      </View>
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/features/data.ts b/apps/mobile/src/features/data.ts
+index 301414a..091dcd9 100644
+--- a/apps/mobile/src/features/data.ts
++++ b/apps/mobile/src/features/data.ts
+@@ -1,4 +1,5 @@
+ import type {
++  ApprovalRule,
+   CatalogItem,
+   CompanyMembership,
+   CostCenter,
+@@ -98,6 +99,16 @@ export function useRequisitions(companyId: string) {
+   });
+ }
+ 
++export function useApprovalRules(companyId: string) {
++  const api = useApi();
++  const token = useToken();
++  return useQuery<ApprovalRule[]>({
++    queryKey: queryKeys.approvalRules(companyId),
++    queryFn: () => api.approvalRules(required(token), companyId),
++    enabled: token !== null,
++  });
++}
++
+ export function useMembers(companyId: string) {
+   const api = useApi();
+   const token = useToken();
+@@ -108,6 +119,13 @@ export function useMembers(companyId: string) {
+   });
+ }
+ 
++/** Refetches everything of one company; settles once what is on screen is up to date. */
++export function useRefreshCompany(companyId: string) {
++  const queryClient = useQueryClient();
++  return () =>
++    queryClient.invalidateQueries({ queryKey: queryKeys.company(companyId) });
++}
++
+ /**
+  * A change to a record of one company. On success every query of that company refetches,
+  * because one change can show in several lists (a renamed supplier also names catalog items).
+@@ -118,11 +136,10 @@ export function useCompanyMutation<TInput, TResult = unknown>(
+ ) {
+   const api = useApi();
+   const token = useToken();
+-  const queryClient = useQueryClient();
++  const refresh = useRefreshCompany(companyId);
+   return useMutation({
+     mutationFn: (input: TInput) => write(api, required(token), input),
+-    onSuccess: () =>
+-      queryClient.invalidateQueries({ queryKey: queryKeys.company(companyId) }),
++    onSuccess: refresh,
+   });
+ }
+ 
+diff --git a/apps/mobile/src/features/permissions.ts b/apps/mobile/src/features/permissions.ts
+index 06f0c29..83d9e7e 100644
+--- a/apps/mobile/src/features/permissions.ts
++++ b/apps/mobile/src/features/permissions.ts
+@@ -10,12 +10,22 @@ export function canManagePurchasing(role: Role): boolean {
+ 
+ /**
+  * Requesters and admins raise requisitions and see their own (an admin sees all of the
+- * company's). Buyers and approvers see none.
++ * company's). Buyers see none; approvers find the ones they decide under Approvals.
+  */
+ export function canRaiseRequisitions(role: Role): boolean {
+   return role === 'REQUESTER' || role === 'ADMIN';
+ }
+ 
++/** Approvers and admins decide requisitions; `actions` says which ones are theirs to decide. */
++export function canDecideRequisitions(role: Role): boolean {
++  return role === 'APPROVER' || role === 'ADMIN';
++}
++
++/** Only admins manage approval rules. */
++export function canManageApprovalRules(role: Role): boolean {
++  return role === 'ADMIN';
++}
++
+ /** Only admins manage cost centers. */
+ export function canManageCostCenters(role: Role): boolean {
+   return role === 'ADMIN';
+diff --git a/apps/mobile/src/screens/approval-rules-screen.test.tsx b/apps/mobile/src/screens/approval-rules-screen.test.tsx
+new file mode 100644
+index 0000000..4f45b27
+--- /dev/null
++++ b/apps/mobile/src/screens/approval-rules-screen.test.tsx
+@@ -0,0 +1,159 @@
++import type { ApprovalRule, Role } from '@procurely/shared-types';
++import { fireEvent, render, screen } from '@testing-library/react-native';
++import { ApiError, type Api } from '../api/client';
++import {
++  TestApp,
++  approvalRule,
++  fakeApi,
++  membership,
++  pressToWrite,
++} from '../test/fakes';
++import { ApprovalRulesScreen } from './approval-rules-screen';
++import { HomeScreen } from './home-screen';
++
++const ACME = 'company-acme';
++const NORDIC = 'company-nordic';
++const from500 = approvalRule(ACME, 50000);
++const from5000 = approvalRule(ACME, 500000, 'ADMIN');
++
++function renderAs(
++  role: Role,
++  rules: ApprovalRule[] = [from500, from5000],
++  overrides: Partial<Api> = {},
++) {
++  let current = rules;
++  const api = fakeApi({
++    companies: async () => [membership(ACME, 'Acme Trading', role)],
++    approvalRules: jest.fn(async () => current),
++    createApprovalRule: jest.fn(async (_t, companyId, body) => {
++      const created = approvalRule(
++        companyId,
++        body.thresholdMinor,
++        body.requiredRole,
++      );
++      current = [...current, created];
++      return created;
++    }),
++    deleteApprovalRule: jest.fn(async (_t, _c, id) => {
++      current = current.filter((r) => r.id !== id);
++    }),
++    ...overrides,
++  });
++  render(
++    <TestApp api={api}>
++      <ApprovalRulesScreen />
++    </TestApp>,
++  );
++  return api;
++}
++
++const button = (name: string) => screen.findByRole('button', { name });
++
++describe('ApprovalRulesScreen', () => {
++  it('lists the rules with who decides, and explains how they apply', async () => {
++    renderAs('ADMIN');
++    await screen.findByText('From 500.00 EUR');
++    expect(screen.getAllByText(/^From /).map((t) => t.props.children)).toEqual([
++      'From 500.00 EUR',
++      'From 5000.00 EUR',
++    ]);
++    expect(screen.getByText('An approver or an admin decides')).toBeTruthy();
++    expect(screen.getByText('Only an admin decides')).toBeTruthy();
++    expect(screen.getByText(/highest rule at or below/)).toBeTruthy();
++    expect(screen.getByText(/below every rule are approved/)).toBeTruthy();
++  });
++
++  it('says an admin decides everything while there are no rules', async () => {
++    renderAs('ADMIN', []);
++    expect(
++      await screen.findByText(/an admin decides every requisition/),
++    ).toBeTruthy();
++  });
++
++  it('adds a rule from an amount in the company currency and a role', async () => {
++    const api = renderAs('ADMIN', []);
++    fireEvent.press(await button('Add rule'));
++    fireEvent.changeText(screen.getByLabelText('From amount (EUR)'), '1250,5');
++    fireEvent.press(await button('Role Admin'));
++    await pressToWrite(await button('Save rule'));
++    expect(api.createApprovalRule).toHaveBeenCalledWith('token-alice', ACME, {
++      thresholdMinor: 125050,
++      requiredRole: 'ADMIN',
++    });
++    expect(await screen.findByText('From 1250.50 EUR')).toBeTruthy();
++    expect(screen.queryByLabelText('From amount (EUR)')).toBeNull();
++  });
++
++  it('does not save something that is not an amount', async () => {
++    renderAs('ADMIN', []);
++    fireEvent.press(await button('Add rule'));
++    fireEvent.changeText(screen.getByLabelText('From amount (EUR)'), '-5');
++    expect(screen.getByText('Enter an amount like 500.00')).toBeTruthy();
++    expect((await button('Save rule')).props.accessibilityState).toMatchObject({
++      disabled: true,
++    });
++  });
++
++  it('shows why the API refused a second rule at the same amount', async () => {
++    renderAs('ADMIN', [from500], {
++      createApprovalRule: async () => {
++        throw new ApiError(409, 'A rule at this threshold already exists');
++      },
++    });
++    fireEvent.press(await button('Add rule'));
++    fireEvent.changeText(screen.getByLabelText('From amount (EUR)'), '500');
++    await pressToWrite(await button('Save rule'));
++    expect(
++      await screen.findByText('A rule at this threshold already exists'),
++    ).toBeTruthy();
++  });
++
++  it('deletes the rule the button names', async () => {
++    const api = renderAs('ADMIN');
++    await pressToWrite(await button('Delete rule from 500.00 EUR'));
++    expect(api.deleteApprovalRule).toHaveBeenCalledWith(
++      'token-alice',
++      ACME,
++      from500.id,
++    );
++    expect(await screen.findByText('From 5000.00 EUR')).toBeTruthy();
++    expect(screen.queryByText('From 500.00 EUR')).toBeNull();
++  });
++
++  it.each(['REQUESTER', 'APPROVER', 'BUYER'] as const)(
++    'tells a %s who it is for and does not ask for the rules',
++    async (role) => {
++      const api = renderAs(role);
++      expect(
++        await screen.findByText('Approval rules are for admins.'),
++      ).toBeTruthy();
++      expect(screen.queryByText('From 500.00 EUR')).toBeNull();
++      expect(api.approvalRules).not.toHaveBeenCalled();
++    },
++  );
++
++  it('drops the previous company’s rules and half-typed rule after a switch', async () => {
++    const api = fakeApi({
++      companies: async () => [
++        membership(ACME, 'Acme Trading', 'ADMIN'),
++        membership(NORDIC, 'Nordic Supplies', 'ADMIN'),
++      ],
++      approvalRules: async (_t, companyId) =>
++        companyId === ACME ? [from500] : [approvalRule(NORDIC, 70000)],
++    });
++    render(
++      <TestApp api={api}>
++        <HomeScreen />
++        <ApprovalRulesScreen />
++      </TestApp>,
++    );
++    expect(await screen.findByText('From 500.00 EUR')).toBeTruthy();
++    fireEvent.press(await button('Add rule'));
++    fireEvent.changeText(screen.getByLabelText('From amount (EUR)'), '900');
++
++    fireEvent.press(await button('Nordic Supplies'));
++    expect(screen.queryByText('From 500.00 EUR')).toBeNull();
++    expect(screen.queryByLabelText('From amount (EUR)')).toBeNull();
++    expect(await screen.findByText('From 700.00 EUR')).toBeTruthy();
++  });
++});
+diff --git a/apps/mobile/src/screens/approval-rules-screen.tsx b/apps/mobile/src/screens/approval-rules-screen.tsx
+new file mode 100644
+index 0000000..b87b379
+--- /dev/null
++++ b/apps/mobile/src/screens/approval-rules-screen.tsx
+@@ -0,0 +1,165 @@
++import type {
++  ApprovalRole,
++  ApprovalRule,
++  CompanyMembership,
++  CreateApprovalRuleRequest,
++} from '@procurely/shared-types';
++import { useState } from 'react';
++import { ScrollView, Text, View } from 'react-native';
++import { RoleChoice } from '../components/role-choice';
++import {
++  Button,
++  ErrorNote,
++  FormActions,
++  Loading,
++  TextField,
++  styles,
++} from '../components/ui';
++import {
++  useApprovalRules,
++  useCompanyMutation,
++  useSignOutWhenUnauthorized,
++  writeErrorMessage,
++} from '../features/data';
++import { formatMoney, parseMoney } from '../features/money';
++import { canManageApprovalRules } from '../features/permissions';
++import { CompanyLine, WithActiveCompany } from './with-active-company';
++
++const APPROVAL_ROLES = ['APPROVER', 'ADMIN'] as const;
++
++const WHO_DECIDES: Record<ApprovalRole, string> = {
++  APPROVER: 'An approver or an admin decides',
++  ADMIN: 'Only an admin decides',
++};
++
++/** The approval rules of the company the person acts in. For admins only. */
++export function ApprovalRulesScreen() {
++  return (
++    <ScrollView contentContainerStyle={styles.screen}>
++      <WithActiveCompany>
++        {(active) => (
++          <>
++            <CompanyLine company={active} />
++            {canManageApprovalRules(active.role) ? (
++              // Keyed by company, so a half-typed rule never survives a company switch.
++              <ApprovalRules key={active.companyId} company={active} />
++            ) : (
++              <Text style={styles.body}>Approval rules are for admins.</Text>
++            )}
++          </>
++        )}
++      </WithActiveCompany>
++    </ScrollView>
++  );
++}
++
++function ApprovalRules(props: { company: CompanyMembership }) {
++  const { company } = props;
++  const rules = useApprovalRules(company.companyId);
++  const unauthorized = useSignOutWhenUnauthorized(rules.error);
++  const [adding, setAdding] = useState(false);
++  return (
++    <>
++      <Text style={styles.body}>
++        The highest rule at or below a requisition’s total says who decides it.
++        Totals below every rule are approved automatically.
++      </Text>
++      <Text style={styles.muted}>
++        Changes apply to requisitions submitted from now on.
++      </Text>
++      {!adding && <Button label="Add rule" onPress={() => setAdding(true)} />}
++      {adding && (
++        <NewRuleForm company={company} onDone={() => setAdding(false)} />
++      )}
++      {rules.isPending && <Loading label="Loading approval rules" />}
++      {rules.isError && !unauthorized && (
++        <ErrorNote
++          message="Could not load approval rules."
++          onRetry={() => void rules.refetch()}
++        />
++      )}
++      {rules.data?.length === 0 && (
++        <Text style={styles.body}>
++          No approval rules yet. Until you add one, an admin decides every
++          requisition.
++        </Text>
++      )}
++      {rules.data?.map((rule) => (
++        <RuleCard key={rule.id} rule={rule} currency={company.currency} />
++      ))}
++    </>
++  );
++}
++
++function NewRuleForm(props: {
++  company: CompanyMembership;
++  onDone: () => void;
++}) {
++  const { companyId, currency } = props.company;
++  const [amount, setAmount] = useState('');
++  const [requiredRole, setRequiredRole] = useState<ApprovalRole>('APPROVER');
++  const create = useCompanyMutation(
++    companyId,
++    (api, token, body: CreateApprovalRuleRequest) =>
++      api.createApprovalRule(token, companyId, body),
++  );
++  const thresholdMinor = parseMoney(amount);
++  return (
++    <View style={styles.card}>
++      <TextField
++        label={`From amount (${currency})`}
++        placeholder="0.00"
++        keyboardType="decimal-pad"
++        value={amount}
++        onChangeText={setAmount}
++      />
++      {amount.trim() !== '' && thresholdMinor === null && (
++        <Text style={styles.error}>Enter an amount like 500.00</Text>
++      )}
++      <RoleChoice
++        roles={APPROVAL_ROLES}
++        value={requiredRole}
++        onChange={setRequiredRole}
++      />
++      <Text style={styles.muted}>{WHO_DECIDES[requiredRole]}</Text>
++      <FormActions
++        saveLabel="Save rule"
++        canSave={!create.isPending && thresholdMinor !== null}
++        onSave={() =>
++          thresholdMinor !== null &&
++          create.mutate(
++            { thresholdMinor, requiredRole },
++            { onSuccess: props.onDone },
++          )
++        }
++        onCancel={props.onDone}
++        error={create.isError ? writeErrorMessage(create.error) : null}
++      />
++    </View>
++  );
++}
++
++function RuleCard(props: { rule: ApprovalRule; currency: string }) {
++  const { id, companyId, thresholdMinor, requiredRole } = props.rule;
++  const from = formatMoney(thresholdMinor, props.currency);
++  const remove = useCompanyMutation(companyId, (api, token) =>
++    api.deleteApprovalRule(token, companyId, id),
++  );
++  return (
++    <View style={styles.card}>
++      <Text style={styles.body}>{`From ${from}`}</Text>
++      <Text style={styles.muted}>{WHO_DECIDES[requiredRole]}</Text>
++      <View style={styles.row}>
++        <Button
++          label="Delete"
++          accessibilityLabel={`Delete rule from ${from}`}
++          disabled={remove.isPending}
++          onPress={() => remove.mutate(undefined)}
++        />
++      </View>
++      {remove.isError && (
++        <ErrorNote message={writeErrorMessage(remove.error)} />
++      )}
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/screens/approvals-screen.test.tsx b/apps/mobile/src/screens/approvals-screen.test.tsx
+new file mode 100644
+index 0000000..59371e7
+--- /dev/null
++++ b/apps/mobile/src/screens/approvals-screen.test.tsx
+@@ -0,0 +1,215 @@
++import type { Requisition, Role } from '@procurely/shared-types';
++import { fireEvent, render, screen } from '@testing-library/react-native';
++import { ApiError, type Api } from '../api/client';
++import {
++  TestApp,
++  catalogItem,
++  costCenter,
++  fakeApi,
++  membership,
++  pressToWrite,
++  requisition,
++  supplier,
++} from '../test/fakes';
++import { ApprovalsScreen } from './approvals-screen';
++import { HomeScreen } from './home-screen';
++
++const ACME = 'company-acme';
++const NORDIC = 'company-nordic';
++const EMPTY = 'No requisitions are waiting for your decision.';
++const NOT_WAITING = /no longer waiting for you/;
++const ops = costCenter(ACME, 'OPS');
++const paper = catalogItem(
++  supplier(ACME, 'Office Depot'),
++  'A4 copy paper',
++  2499,
++);
++
++function submitted(companyId: string, title: string): Requisition {
++  return requisition(companyId, title, [{ item: paper, quantity: 3 }], {
++    costCenterId: ops.id,
++    requesterPersonId: 'p-rita',
++    requesterName: 'Rita',
++    status: 'SUBMITTED',
++    approvalRoute: 'APPROVER',
++    actions: ['approve', 'reject'],
++  });
++}
++
++const laptops = submitted(ACME, 'Team laptops');
++const chairs = submitted(ACME, 'Desk chairs');
++
++/** An inbox whose decided requisitions stop offering a decision, as the API's do. */
++function renderAs(
++  role: Role,
++  rows: Requisition[] = [laptops, chairs],
++  overrides: Partial<Api> = {},
++) {
++  let current = rows;
++  const settle = (id: string, change: Partial<Requisition>) => {
++    current = current.map((r) =>
++      r.id === id ? { ...r, ...change, actions: [] } : r,
++    );
++    return current.find((r) => r.id === id)!;
++  };
++  const api = fakeApi({
++    companies: async () => [membership(ACME, 'Acme Trading', role)],
++    costCenters: async () => [ops],
++    requisitions: jest.fn(async () => current),
++    approveRequisition: jest.fn(async (_t, _c, id) =>
++      settle(id, { status: 'APPROVED' }),
++    ),
++    rejectRequisition: jest.fn(async (_t, _c, id) =>
++      settle(id, { status: 'REJECTED' }),
++    ),
++    ...overrides,
++  });
++  render(
++    <TestApp api={api}>
++      <ApprovalsScreen />
++    </TestApp>,
++  );
++  return { api, settle };
++}
++
++const button = (name: string) => screen.findByRole('button', { name });
++
++describe('ApprovalsScreen', () => {
++  it.each(['APPROVER', 'ADMIN'] as const)(
++    'shows an %s what is asked for, by whom and for how much',
++    async (role) => {
++      renderAs(role, [laptops]);
++      expect(await screen.findByText('Team laptops')).toBeTruthy();
++      expect(screen.getByText('74.97 EUR · requested by Rita')).toBeTruthy();
++      expect(await screen.findByText('Cost center: OPS')).toBeTruthy();
++      expect(
++        screen.getByText('3 × A4 copy paper at 24.99 EUR = 74.97 EUR'),
++      ).toBeTruthy();
++    },
++  );
++
++  it('leaves out requisitions the API offers no decision on', async () => {
++    renderAs('ADMIN', [
++      laptops,
++      { ...chairs, actions: ['cancel'] },
++      { ...submitted(ACME, 'Old printer'), status: 'APPROVED', actions: [] },
++    ]);
++    expect(await screen.findByText('Team laptops')).toBeTruthy();
++    expect(screen.queryByText('Desk chairs')).toBeNull();
++    expect(screen.queryByText('Old printer')).toBeNull();
++  });
++
++  it('says so when nothing is waiting', async () => {
++    renderAs('APPROVER', []);
++    expect(await screen.findByText(EMPTY)).toBeTruthy();
++  });
++
++  it('approves without a comment, and the requisition leaves the list', async () => {
++    const { api } = renderAs('APPROVER');
++    fireEvent.press(await button('Approve Team laptops'));
++    await pressToWrite(await button('Confirm approval of Team laptops'));
++    expect(api.approveRequisition).toHaveBeenCalledWith(
++      'token-alice',
++      ACME,
++      laptops.id,
++      { comment: '' },
++    );
++    expect(await screen.findByText('Desk chairs')).toBeTruthy();
++    expect(screen.queryByText('Team laptops')).toBeNull();
++  });
++
++  it('rejects only with a reason', async () => {
++    const { api } = renderAs('APPROVER', [laptops]);
++    fireEvent.press(await button('Reject Team laptops'));
++    fireEvent.changeText(screen.getByLabelText('Reason'), '   ');
++    const confirm = await button('Confirm rejection of Team laptops');
++    expect(confirm.props.accessibilityState).toMatchObject({ disabled: true });
++
++    fireEvent.changeText(screen.getByLabelText('Reason'), ' Over budget ');
++    await pressToWrite(await button('Confirm rejection of Team laptops'));
++    expect(api.rejectRequisition).toHaveBeenCalledWith(
++      'token-alice',
++      ACME,
++      laptops.id,
++      { reason: 'Over budget' },
++    );
++    expect(await screen.findByText(EMPTY)).toBeTruthy();
++  });
++
++  it.each([404, 409])(
++    'on a %s, says it is no longer waiting and refreshes the list on request',
++    async (status) => {
++      const { settle } = renderAs('APPROVER', [laptops, chairs], {
++        approveRequisition: async (_t, _c, id) => {
++          settle(id, { status: 'REJECTED' });
++          throw new ApiError(status, 'Refused');
++        },
++      });
++      fireEvent.press(await button('Approve Team laptops'));
++      await pressToWrite(await button('Confirm approval of Team laptops'));
++      expect(await screen.findByText(NOT_WAITING)).toBeTruthy();
++      expect(
++        screen.queryByRole('button', {
++          name: 'Confirm approval of Team laptops',
++        }),
++      ).toBeNull();
++
++      await pressToWrite(await button('Refresh list'));
++      expect(screen.queryByText('Team laptops')).toBeNull();
++      expect(screen.queryByText(NOT_WAITING)).toBeNull();
++      expect(screen.getByText('Desk chairs')).toBeTruthy();
++    },
++  );
++
++  it('keeps the form and what was typed when the decision could not be saved', async () => {
++    renderAs('APPROVER', [laptops], {
++      rejectRequisition: async () => {
++        throw new ApiError(500, 'boom');
++      },
++    });
++    fireEvent.press(await button('Reject Team laptops'));
++    fireEvent.changeText(screen.getByLabelText('Reason'), 'Over budget');
++    await pressToWrite(await button('Confirm rejection of Team laptops'));
++    expect(
++      await screen.findByText('Could not save the change. Try again.'),
++    ).toBeTruthy();
++    expect(screen.getByLabelText('Reason').props.value).toBe('Over budget');
++  });
++
++  it.each(['REQUESTER', 'BUYER'] as const)(
++    'tells a %s who it is for and does not ask for requisitions',
++    async (role) => {
++      const { api } = renderAs(role);
++      expect(
++        await screen.findByText('Approvals are for approvers and admins.'),
++      ).toBeTruthy();
++      expect(screen.queryByText('Team laptops')).toBeNull();
++      expect(api.requisitions).not.toHaveBeenCalled();
++    },
++  );
++
++  it('drops the previous company’s requisitions and open form after a switch', async () => {
++    const api = fakeApi({
++      companies: async () => [
++        membership(ACME, 'Acme Trading', 'APPROVER'),
++        membership(NORDIC, 'Nordic Supplies', 'APPROVER'),
++      ],
++      requisitions: async (_t, companyId) =>
++        companyId === ACME ? [laptops] : [submitted(NORDIC, 'Kontorspapper')],
++    });
++    render(
++      <TestApp api={api}>
++        <HomeScreen />
++        <ApprovalsScreen />
++      </TestApp>,
++    );
++    fireEvent.press(await button('Reject Team laptops'));
++    expect(screen.getByLabelText('Reason')).toBeTruthy();
++
++    fireEvent.press(await button('Nordic Supplies'));
++    expect(screen.queryByText('Team laptops')).toBeNull();
++    expect(screen.queryByLabelText('Reason')).toBeNull();
++    expect(await screen.findByText('Kontorspapper')).toBeTruthy();
++    expect(screen.queryByLabelText('Reason')).toBeNull();
++  });
++});
+diff --git a/apps/mobile/src/screens/approvals-screen.tsx b/apps/mobile/src/screens/approvals-screen.tsx
+new file mode 100644
+index 0000000..fdacef3
+--- /dev/null
++++ b/apps/mobile/src/screens/approvals-screen.tsx
+@@ -0,0 +1,76 @@
++import type { CompanyMembership, Requisition } from '@procurely/shared-types';
++import { ScrollView, Text, View } from 'react-native';
++import { ErrorNote, Loading, styles } from '../components/ui';
++import { useRequisitions, useSignOutWhenUnauthorized } from '../features/data';
++import { formatMoney } from '../features/money';
++import { canDecideRequisitions } from '../features/permissions';
++import { DecideRequisition } from './decide-requisition';
++import { RequisitionContents, titleOf } from './requisition-contents';
++import { CompanyLine, WithActiveCompany } from './with-active-company';
++
++/** The requisitions waiting for the person's decision. For approvers and admins only. */
++export function ApprovalsScreen() {
++  return (
++    <ScrollView contentContainerStyle={styles.screen}>
++      <WithActiveCompany>
++        {(active) => (
++          <>
++            <CompanyLine company={active} />
++            {canDecideRequisitions(active.role) ? (
++              // Keyed by company, so a half-typed reason never survives a company switch.
++              <Inbox key={active.companyId} company={active} />
++            ) : (
++              <Text style={styles.body}>
++                Approvals are for approvers and admins.
++              </Text>
++            )}
++          </>
++        )}
++      </WithActiveCompany>
++    </ScrollView>
++  );
++}
++
++function Inbox(props: { company: CompanyMembership }) {
++  const requisitions = useRequisitions(props.company.companyId);
++  const unauthorized = useSignOutWhenUnauthorized(requisitions.error);
++  const waiting = requisitions.data?.filter((r) =>
++    r.actions.includes('approve'),
++  );
++  return (
++    <>
++      {requisitions.isPending && <Loading label="Loading approvals" />}
++      {requisitions.isError && !unauthorized && (
++        <ErrorNote
++          message="Could not load approvals."
++          onRetry={() => void requisitions.refetch()}
++        />
++      )}
++      {waiting?.length === 0 && (
++        <Text style={styles.body}>
++          No requisitions are waiting for your decision.
++        </Text>
++      )}
++      {waiting?.map((r) => (
++        <WaitingCard key={r.id} company={props.company} requisition={r} />
++      ))}
++    </>
++  );
++}
++
++function WaitingCard(props: {
++  company: CompanyMembership;
++  requisition: Requisition;
++}) {
++  const { company, requisition: r } = props;
++  return (
++    <View style={styles.card}>
++      <Text style={styles.heading}>{titleOf(r)}</Text>
++      <Text style={styles.body}>
++        {`${formatMoney(r.totalMinor, company.currency)} · requested by ${r.requesterName}`}
++      </Text>
++      <RequisitionContents company={company} requisition={r} />
++      <DecideRequisition requisition={r} />
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/screens/decide-requisition.tsx b/apps/mobile/src/screens/decide-requisition.tsx
+new file mode 100644
+index 0000000..26be2b6
+--- /dev/null
++++ b/apps/mobile/src/screens/decide-requisition.tsx
+@@ -0,0 +1,115 @@
++import type { Requisition, RequisitionAction } from '@procurely/shared-types';
++import { useState } from 'react';
++import { View } from 'react-native';
++import { ApiError } from '../api/client';
++import {
++  Button,
++  ErrorNote,
++  FormActions,
++  TextField,
++  styles,
++} from '../components/ui';
++import {
++  useCompanyMutation,
++  useRefreshCompany,
++  writeErrorMessage,
++} from '../features/data';
++import { titleOf } from './requisition-contents';
++
++type Decision = Extract<RequisitionAction, 'approve' | 'reject'>;
++
++const DECISIONS: Record<
++  Decision,
++  { label: string; confirm: string; note: string; noteRequired: boolean }
++> = {
++  approve: {
++    label: 'Approve',
++    confirm: 'Confirm approval',
++    note: 'Comment (optional)',
++    noteRequired: false,
++  },
++  reject: {
++    label: 'Reject',
++    confirm: 'Confirm rejection',
++    note: 'Reason',
++    noteRequired: true,
++  },
++};
++
++/** Approve and Reject, when the API offers them to this person. Renders nothing otherwise. */
++export function DecideRequisition(props: { requisition: Requisition }) {
++  const { requisition: r } = props;
++  const [deciding, setDeciding] = useState<Decision | null>(null);
++  const offered = (['approve', 'reject'] as const).filter((d) =>
++    r.actions.includes(d),
++  );
++  if (offered.length === 0) return null;
++  if (deciding) {
++    return (
++      <DecisionForm
++        requisition={r}
++        decision={deciding}
++        onDone={() => setDeciding(null)}
++      />
++    );
++  }
++  return (
++    <View style={styles.row}>
++      {offered.map((d) => (
++        <Button
++          key={d}
++          label={DECISIONS[d].label}
++          accessibilityLabel={`${DECISIONS[d].label} ${titleOf(r)}`}
++          onPress={() => setDeciding(d)}
++        />
++      ))}
++    </View>
++  );
++}
++
++/** Someone else decided it (409 or, for an approver, 404: out of sight), or it was cancelled. */
++function isNoLongerWaiting(error: unknown): boolean {
++  return (
++    error instanceof ApiError && (error.status === 404 || error.status === 409)
++  );
++}
++
++function DecisionForm(props: {
++  requisition: Requisition;
++  decision: Decision;
++  onDone: () => void;
++}) {
++  const { id, companyId } = props.requisition;
++  const { confirm, note, noteRequired } = DECISIONS[props.decision];
++  const [text, setText] = useState('');
++  const refresh = useRefreshCompany(companyId);
++  const decide = useCompanyMutation(companyId, (api, token, typed: string) =>
++    props.decision === 'approve'
++      ? api.approveRequisition(token, companyId, id, { comment: typed })
++      : api.rejectRequisition(token, companyId, id, { reason: typed }),
++  );
++  if (isNoLongerWaiting(decide.error)) {
++    return (
++      <>
++        <ErrorNote message="This requisition is no longer waiting for you. Someone else may have decided it, or it was cancelled." />
++        <Button
++          label="Refresh list"
++          onPress={() => void refresh().then(props.onDone)}
++        />
++      </>
++    );
++  }
++  return (
++    <View style={{ gap: 8 }}>
++      <TextField label={note} value={text} onChangeText={setText} />
++      <FormActions
++        saveLabel={confirm}
++        saveAccessibilityLabel={`${confirm} of ${titleOf(props.requisition)}`}
++        canSave={!decide.isPending && !(noteRequired && text.trim() === '')}
++        onSave={() => decide.mutate(text.trim(), { onSuccess: props.onDone })}
++        onCancel={props.onDone}
++        error={decide.isError ? writeErrorMessage(decide.error) : null}
++      />
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/screens/home-screen.test.tsx b/apps/mobile/src/screens/home-screen.test.tsx
+index 57a3558..17c5a8c 100644
+--- a/apps/mobile/src/screens/home-screen.test.tsx
++++ b/apps/mobile/src/screens/home-screen.test.tsx
+@@ -178,6 +178,35 @@ describe('HomeScreen requisitions entry point', () => {
+   });
+ });
+ 
++describe('HomeScreen approvals entry points', () => {
++  it.each([
++    ['REQUESTER', false, false],
++    ['APPROVER', true, false],
++    ['BUYER', false, false],
++    ['ADMIN', true, true],
++  ] as const)(
++    'as %s, offers approvals: %s, approval rules: %s',
++    async (role, approvals, rules) => {
++      render(
++        <TestApp
++          api={fakeApi({
++            companies: async () => [membership('company-acme', 'Acme', role)],
++          })}
++        >
++          <HomeScreen />
++        </TestApp>,
++      );
++      await screen.findByRole('button', { name: 'Catalog' });
++      expect(screen.queryByRole('button', { name: 'Approvals' }) !== null).toBe(
++        approvals,
++      );
++      expect(
++        screen.queryByRole('button', { name: 'Approval rules' }) !== null,
++      ).toBe(rules);
++    },
++  );
++});
++
+ describe('HomeScreen cost centers', () => {
+   it('offers cost-center management to an admin only', async () => {
+     render(
+diff --git a/apps/mobile/src/screens/home-screen.tsx b/apps/mobile/src/screens/home-screen.tsx
+index 3d756e7..ff801a4 100644
+--- a/apps/mobile/src/screens/home-screen.tsx
++++ b/apps/mobile/src/screens/home-screen.tsx
+@@ -21,6 +21,8 @@ import {
+   writeErrorMessage,
+ } from '../features/data';
+ import {
++  canDecideRequisitions,
++  canManageApprovalRules,
+   canManageCostCenters,
+   canManageMembers,
+   canRaiseRequisitions,
+@@ -57,6 +59,18 @@ export function HomeScreen() {
+                   onPress={() => router.push('/requisitions')}
+                 />
+               )}
++              {canDecideRequisitions(active.role) && (
++                <Button
++                  label="Approvals"
++                  onPress={() => router.push('/approvals')}
++                />
++              )}
++              {canManageApprovalRules(active.role) && (
++                <Button
++                  label="Approval rules"
++                  onPress={() => router.push('/approval-rules')}
++                />
++              )}
+               {canManageMembers(active.role) && (
+                 <Button
+                   label="Members"
+diff --git a/apps/mobile/src/screens/members-screen.tsx b/apps/mobile/src/screens/members-screen.tsx
+index f39d3cb..82f3a66 100644
+--- a/apps/mobile/src/screens/members-screen.tsx
++++ b/apps/mobile/src/screens/members-screen.tsx
+@@ -8,6 +8,7 @@ import type {
+ import { useState } from 'react';
+ import { ScrollView, Text, View } from 'react-native';
+ import { ApiError } from '../api/client';
++import { RoleChoice, roleLabel } from '../components/role-choice';
+ import {
+   Button,
+   ErrorNote,
+@@ -33,23 +34,6 @@ const ROLES = ['REQUESTER', 'APPROVER', 'BUYER', 'ADMIN'] as const;
+  */
+ const ROLE_REFUSAL = 'Not allowed for your role in this company';
+ 
+-function roleLabel(role: Role): string {
+-  switch (role) {
+-    case 'REQUESTER':
+-      return 'Requester';
+-    case 'APPROVER':
+-      return 'Approver';
+-    case 'BUYER':
+-      return 'Buyer';
+-    case 'ADMIN':
+-      return 'Admin';
+-    default: {
+-      const unhandled: never = role;
+-      return unhandled;
+-    }
+-  }
+-}
+-
+ /** The members of the company the person acts in. Admins manage them. */
+ export function MembersScreen() {
+   return (
+@@ -113,7 +97,7 @@ function InviteForm(props: { companyId: string; onDone: () => void }) {
+   return (
+     <View style={styles.card}>
+       <TextField label="Email" value={email} onChangeText={setEmail} />
+-      <RoleChoice value={role} onChange={setRole} />
++      <RoleChoice roles={ROLES} value={role} onChange={setRole} />
+       <FormActions
+         saveLabel="Invite"
+         canSave={!invite.isPending && email.trim() !== ''}
+@@ -130,33 +114,6 @@ function InviteForm(props: { companyId: string; onDone: () => void }) {
+   );
+ }
+ 
+-function RoleChoice(props: {
+-  value: Role;
+-  onChange: (role: Role) => void;
+-  memberName?: string;
+-}) {
+-  return (
+-    <View style={{ gap: 4 }}>
+-      <Text style={styles.muted}>Role</Text>
+-      <View style={styles.row}>
+-        {ROLES.map((role) => (
+-          <Button
+-            key={role}
+-            label={roleLabel(role)}
+-            accessibilityLabel={
+-              props.memberName
+-                ? `Set ${props.memberName} to ${roleLabel(role)}`
+-                : `Role ${roleLabel(role)}`
+-            }
+-            selected={role === props.value}
+-            onPress={() => props.onChange(role)}
+-          />
+-        ))}
+-      </View>
+-    </View>
+-  );
+-}
+-
+ function MemberCard(props: { companyId: string; member: Member }) {
+   const { companyId, member } = props;
+   const [changing, setChanging] = useState(false);
+@@ -180,6 +137,7 @@ function MemberCard(props: { companyId: string; member: Member }) {
+       <Text style={styles.muted}>{member.active ? 'Active' : 'Inactive'}</Text>
+       {changing && (
+         <RoleChoice
++          roles={ROLES}
+           value={member.role}
+           memberName={member.name}
+           onChange={chooseRole}
+diff --git a/apps/mobile/src/screens/requisition-contents.tsx b/apps/mobile/src/screens/requisition-contents.tsx
+new file mode 100644
+index 0000000..1c30725
+--- /dev/null
++++ b/apps/mobile/src/screens/requisition-contents.tsx
+@@ -0,0 +1,32 @@
++import type { CompanyMembership, Requisition } from '@procurely/shared-types';
++import { Text } from 'react-native';
++import { styles } from '../components/ui';
++import { useCostCenters } from '../features/data';
++import { formatMoney } from '../features/money';
++
++export function titleOf(r: Requisition): string {
++  return r.justification === '' ? 'Untitled draft' : r.justification;
++}
++
++/** What is asked for and who pays: the cost center and the priced lines. */
++export function RequisitionContents(props: {
++  company: CompanyMembership;
++  requisition: Requisition;
++}) {
++  const { company, requisition: r } = props;
++  const costCenters = useCostCenters(company.companyId);
++  const costCenter = costCenters.data?.find((c) => c.id === r.costCenterId);
++  const unnamed = costCenters.isError ? 'could not load' : '…';
++  return (
++    <>
++      <Text style={styles.body}>
++        {`Cost center: ${r.costCenterId === null ? 'none yet' : (costCenter?.code ?? unnamed)}`}
++      </Text>
++      {r.lines.map((l) => (
++        <Text key={l.id} style={styles.body}>
++          {`${l.quantity} × ${l.catalogItemName} at ${formatMoney(l.unitPriceMinor, company.currency)} = ${formatMoney(l.amountMinor, company.currency)}`}
++        </Text>
++      ))}
++    </>
++  );
++}
+diff --git a/apps/mobile/src/screens/requisitions-screen.test.tsx b/apps/mobile/src/screens/requisitions-screen.test.tsx
+index 337a90f..6c5d54e 100644
+--- a/apps/mobile/src/screens/requisitions-screen.test.tsx
++++ b/apps/mobile/src/screens/requisitions-screen.test.tsx
+@@ -194,6 +194,109 @@ describe('RequisitionsScreen', () => {
+     expect(await button('New requisition')).toBeTruthy();
+   });
+ 
++  it('shows the requester a rejection with its reason', async () => {
++    renderAs('REQUESTER', [
++      {
++        ...printerPaper,
++        status: 'REJECTED',
++        approvalRoute: 'APPROVER',
++        decisionNote: 'Over budget this month',
++        actions: [],
++      },
++    ]);
++    expect(
++      await screen.findByText('Rejected · 74.97 EUR · Alice'),
++    ).toBeTruthy();
++    fireEvent.press(await button('Open Printer paper'));
++    expect(screen.getByText('Rejected · requested by Alice')).toBeTruthy();
++    expect(screen.getByText('Reason: Over budget this month')).toBeTruthy();
++  });
++
++  it.each([
++    ['Fine by me', 'Comment: Fine by me'],
++    [null, null],
++  ])(
++    'shows the requester an approval with comment %s',
++    async (note, expected) => {
++      renderAs('REQUESTER', [
++        {
++          ...printerPaper,
++          status: 'APPROVED',
++          approvalRoute: 'APPROVER',
++          decisionNote: note,
++          actions: [],
++        },
++      ]);
++      fireEvent.press(await button('Open Printer paper'));
++      expect(screen.getByText('Approved · requested by Alice')).toBeTruthy();
++      expect(screen.queryByText(/^Comment/)?.props.children ?? null).toBe(
++        expected,
++      );
++    },
++  );
++
++  it('shows the automatic approval of a submitted draft, in the API’s words', async () => {
++    const note =
++      "Approved automatically: the total of 74.97 EUR is under the company's lowest approval threshold of 500.00 EUR.";
++    let current = printerPaper;
++    renderAs('REQUESTER', [], {
++      requisitions: async () => [current],
++      submitRequisition: async () => {
++        current = {
++          ...printerPaper,
++          status: 'APPROVED',
++          approvalRoute: 'UNDER_THRESHOLD',
++          decisionNote: note,
++          actions: [],
++        };
++        return current;
++      },
++    });
++    fireEvent.press(await button('Open Printer paper'));
++    await pressToWrite(await button('Submit'));
++    expect(
++      await screen.findByText('Approved · requested by Alice'),
++    ).toBeTruthy();
++    expect(screen.getByText(note)).toBeTruthy();
++    noButton('Cancel requisition');
++  });
++
++  it('lets an admin decide someone else’s requisition from its detail', async () => {
++    let current = requisition(
++      ACME,
++      'Team laptops',
++      [{ item: paper, quantity: 1 }],
++      {
++        requesterName: 'Rita',
++        status: 'SUBMITTED',
++        approvalRoute: 'ADMIN',
++        actions: ['approve', 'reject'],
++      },
++    );
++    renderAs('ADMIN', [], {
++      requisitions: async () => [current],
++      approveRequisition: async (_t, _c, _id, body) => {
++        current = {
++          ...current,
++          status: 'APPROVED',
++          decisionNote: body.comment ?? null,
++          actions: [],
++        };
++        return current;
++      },
++    });
++    fireEvent.press(await button('Open Team laptops'));
++    fireEvent.press(await button('Approve Team laptops'));
++    fireEvent.changeText(screen.getByLabelText('Comment (optional)'), 'Go');
++    await pressToWrite(await button('Confirm approval of Team laptops'));
++    expect(
++      await screen.findByText('Approved · requested by Rita'),
++    ).toBeTruthy();
++    expect(screen.getByText('Comment: Go')).toBeTruthy();
++    noButton('Approve Team laptops');
++    noButton('Reject Team laptops');
++  });
++
+   it.each(['BUYER', 'APPROVER'] as const)(
+     'shows a %s no requisitions and does not ask for them',
+     async (role) => {
+diff --git a/apps/mobile/src/screens/requisitions-screen.tsx b/apps/mobile/src/screens/requisitions-screen.tsx
+index 9d73966..f1ff63c 100644
+--- a/apps/mobile/src/screens/requisitions-screen.tsx
++++ b/apps/mobile/src/screens/requisitions-screen.tsx
+@@ -9,13 +9,14 @@ import { ScrollView, Text, View } from 'react-native';
+ import { Button, ErrorNote, Loading, styles } from '../components/ui';
+ import {
+   useCompanyMutation,
+-  useCostCenters,
+   useRequisitions,
+   useSignOutWhenUnauthorized,
+   writeErrorMessage,
+ } from '../features/data';
+ import { formatMoney } from '../features/money';
+ import { canRaiseRequisitions } from '../features/permissions';
++import { DecideRequisition } from './decide-requisition';
++import { RequisitionContents, titleOf } from './requisition-contents';
+ import { RequisitionForm } from './requisition-form';
+ import { CompanyLine, WithActiveCompany } from './with-active-company';
+ 
+@@ -27,6 +28,10 @@ export function statusLabel(status: RequisitionStatus): string {
+       return 'Draft';
+     case 'SUBMITTED':
+       return 'Submitted';
++    case 'APPROVED':
++      return 'Approved';
++    case 'REJECTED':
++      return 'Rejected';
+     case 'CANCELLED':
+       return 'Cancelled';
+     default: {
+@@ -36,8 +41,13 @@ export function statusLabel(status: RequisitionStatus): string {
+   }
+ }
+ 
+-function titleOf(r: Requisition): string {
+-  return r.justification === '' ? 'Untitled draft' : r.justification;
++/** Why it was approved or rejected. The automatic text already says so itself. */
++function decisionNoteLine(r: Requisition): string | null {
++  if (r.decisionNote === null || r.approvalRoute === 'UNDER_THRESHOLD') {
++    return r.decisionNote;
++  }
++  const label = r.status === 'REJECTED' ? 'Reason' : 'Comment';
++  return `${label}: ${r.decisionNote}`;
+ }
+ 
+ /** Requisitions of the company the person acts in. For requesters and admins only. */
+@@ -155,8 +165,7 @@ function RequisitionDetail(props: {
+ }) {
+   const { company, requisition: r } = props;
+   const [editing, setEditing] = useState(false);
+-  const costCenters = useCostCenters(company.companyId);
+-  const costCenter = costCenters.data?.find((c) => c.id === r.costCenterId);
++  const note = decisionNoteLine(r);
+   if (editing) {
+     return (
+       <RequisitionForm
+@@ -173,14 +182,8 @@ function RequisitionDetail(props: {
+       <Text style={styles.muted}>
+         {`${statusLabel(r.status)} · requested by ${r.requesterName}`}
+       </Text>
+-      <Text style={styles.body}>
+-        {`Cost center: ${costCenter?.code ?? 'none yet'}`}
+-      </Text>
+-      {r.lines.map((l) => (
+-        <Text key={l.id} style={styles.body}>
+-          {`${l.quantity} × ${l.catalogItemName} at ${formatMoney(l.unitPriceMinor, company.currency)} = ${formatMoney(l.amountMinor, company.currency)}`}
+-        </Text>
+-      ))}
++      {note && <Text style={styles.body}>{note}</Text>}
++      <RequisitionContents company={company} requisition={r} />
+       <Text style={styles.body}>
+         {`Total ${formatMoney(r.totalMinor, company.currency)}`}
+       </Text>
+@@ -189,12 +192,13 @@ function RequisitionDetail(props: {
+         requisition={r}
+         onEdit={() => setEditing(true)}
+       />
++      <DecideRequisition requisition={r} />
+       <Button label="Back to requisitions" onPress={props.onBack} />
+     </View>
+   );
+ }
+ 
+-/** Exactly the actions the API offers this person on this requisition. */
++/** What the API offers the requester on this requisition; DecideRequisition offers the rest. */
+ function RequisitionActions(props: {
+   company: CompanyMembership;
+   requisition: Requisition;
+@@ -233,6 +237,9 @@ function RequisitionActions(props: {
+             onPress={() => move.mutate('cancel')}
+           />
+         );
++      case 'approve':
++      case 'reject':
++        return null;
+       default: {
+         const unhandled: never = action;
+         return unhandled;
+diff --git a/apps/mobile/src/test/fakes.tsx b/apps/mobile/src/test/fakes.tsx
+index 743ff6f..8f550d7 100644
+--- a/apps/mobile/src/test/fakes.tsx
++++ b/apps/mobile/src/test/fakes.tsx
+@@ -1,4 +1,5 @@
+ import type {
++  ApprovalRule,
+   CatalogItem,
+   CompanyMembership,
+   CostCenter,
+@@ -97,11 +98,26 @@ export function requisition(
+     status: 'DRAFT',
+     lines: priced,
+     totalMinor: priced.reduce((sum, l) => sum + l.amountMinor, 0),
++    approvalRoute: null,
++    decisionNote: null,
+     actions: ['edit', 'submit', 'cancel'],
+     ...overrides,
+   };
+ }
+ 
++export function approvalRule(
++  companyId: string,
++  thresholdMinor: number,
++  requiredRole: ApprovalRule['requiredRole'] = 'APPROVER',
++): ApprovalRule {
++  return {
++    id: `${companyId}-rule-${thresholdMinor}`,
++    companyId,
++    thresholdMinor,
++    requiredRole,
++  };
++}
++
+ /**
+  * Presses a button that starts a write, and lets the write run before the test goes on. A plain
+  * press followed by waitFor can starve the mutation's promise chain for seconds on a slow run.
+@@ -150,6 +166,11 @@ export function fakeApi(overrides: Partial<Api> = {}): Api {
+     updateRequisition: notFaked,
+     submitRequisition: notFaked,
+     cancelRequisition: notFaked,
++    approveRequisition: notFaked,
++    rejectRequisition: notFaked,
++    approvalRules: async () => [],
++    createApprovalRule: notFaked,
++    deleteApprovalRule: notFaked,
+     members: async () => [],
+     inviteMember: notFaked,
+     updateMember: notFaked,
+diff --git a/packages/shared-types/src/generated/api.ts b/packages/shared-types/src/generated/api.ts
+index 56ebcc3..96935fb 100644
+--- a/packages/shared-types/src/generated/api.ts
++++ b/packages/shared-types/src/generated/api.ts
+@@ -2,6 +2,39 @@
+ // Generated by `pnpm --filter @procurely/api contract:generate` from the API. Do not edit.
+ 
+ export interface paths {
++    "/approval-rules": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** The company's approval rules, lowest threshold first. */
++        get: operations["ApprovalRulesController_list"];
++        put?: never;
++        post: operations["ApprovalRulesController_create"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/approval-rules/{id}": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        post?: never;
++        delete: operations["ApprovalRulesController_remove"];
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/audit-log": {
+         parameters: {
+             query?: never;
+@@ -279,7 +312,10 @@ export interface paths {
+             path?: never;
+             cookie?: never;
+         };
+-        /** The person's own requisitions, newest first; an admin sees every one of the company. */
++        /**
++         * The person's own requisitions, newest first. An approver also sees the ones waiting for an
++         *     approver and the ones they decided; an admin sees every one of the company.
++         */
+         get: operations["RequisitionsController_list"];
+         put?: never;
+         /** Saves a new draft as the person asking. */
+@@ -307,6 +343,23 @@ export interface paths {
+         patch?: never;
+         trace?: never;
+     };
++    "/requisitions/{id}/approve": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /** Submitted to approved, by someone the approval route names other than the requester. */
++        post: operations["RequisitionsController_approve"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/requisitions/{id}/cancel": {
+         parameters: {
+             query?: never;
+@@ -324,6 +377,23 @@ export interface paths {
+         patch?: never;
+         trace?: never;
+     };
++    "/requisitions/{id}/reject": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /** Submitted to rejected, with a reason, by the same people who may approve. */
++        post: operations["RequisitionsController_reject"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/requisitions/{id}/submit": {
+         parameters: {
+             query?: never;
+@@ -333,7 +403,10 @@ export interface paths {
+         };
+         get?: never;
+         put?: never;
+-        /** Draft to submitted. Refused unless it has a cost center, a justification and a line. */
++        /**
++         * Draft to submitted, or straight to approved when the total is below every approval rule.
++         *     Refused unless it has a cost center, a justification and a line.
++         */
+         post: operations["RequisitionsController_submit"];
+         delete?: never;
+         options?: never;
+@@ -378,6 +451,24 @@ export interface paths {
+ export type webhooks = Record<string, never>;
+ export interface components {
+     schemas: {
++        /** @enum {string} */
++        ApprovalRole: "APPROVER" | "ADMIN";
++        /**
++         * @description Null until it is submitted.
++         * @enum {string}
++         */
++        ApprovalRoute: "APPROVER" | "ADMIN" | "UNDER_THRESHOLD" | "NO_RULES";
++        ApprovalRule: {
++            companyId: string;
++            id: string;
++            requiredRole: components["schemas"]["ApprovalRole"];
++            /** @description Integer minor units of the company currency; no two rules of a company share one. */
++            thresholdMinor: number;
++        };
++        ApproveRequisitionRequest: {
++            /** @description Blank counts as none. */
++            comment?: string;
++        };
+         AuditEntry: {
+             action: string;
+             actorPersonId: string;
+@@ -423,6 +514,11 @@ export interface components {
+             id: string;
+             name: string;
+         };
++        CreateApprovalRuleRequest: {
++            requiredRole: components["schemas"]["ApprovalRole"];
++            /** @description Integer minor units of the company currency, zero or more. */
++            thresholdMinor: number;
++        };
+         CreateCatalogItemRequest: {
+             name: string;
+             /** @description An active supplier of the same company. */
+@@ -477,15 +573,23 @@ export interface components {
+             id: string;
+             name: string;
+         };
++        RejectRequisitionRequest: {
++            /** @description Must not be blank. */
++            reason: string;
++        };
+         Requisition: {
+             /**
+              * @description What the signed-in person may do to it now. Submitting a draft can still be refused when
+              *     it is incomplete.
+              */
+             actions: components["schemas"]["RequisitionAction"][];
++            /** @description Null until it is submitted. */
++            approvalRoute: components["schemas"]["ApprovalRoute"] | null;
+             companyId: string;
+             /** @description Null while a draft has no cost center yet. */
+             costCenterId: string | null;
++            /** @description The approver's comment, the reason of a rejection, or why it was approved automatically. */
++            decisionNote: string | null;
+             id: string;
+             justification: string;
+             lines: components["schemas"]["RequisitionLine"][];
+@@ -500,7 +604,7 @@ export interface components {
+          *     it is incomplete.
+          * @enum {string}
+          */
+-        RequisitionAction: "edit" | "submit" | "cancel";
++        RequisitionAction: "edit" | "submit" | "cancel" | "approve" | "reject";
+         RequisitionLine: {
+             /** @description quantity times unitPriceMinor. */
+             amountMinor: number;
+@@ -518,7 +622,7 @@ export interface components {
+             quantity: number;
+         };
+         /** @enum {string} */
+-        RequisitionStatus: "DRAFT" | "SUBMITTED" | "CANCELLED";
++        RequisitionStatus: "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED" | "CANCELLED";
+         /** @enum {string} */
+         Role: "REQUESTER" | "APPROVER" | "BUYER" | "ADMIN";
+         SaveRequisitionRequest: {
+@@ -565,6 +669,76 @@ export interface components {
+ }
+ export type $defs = Record<string, never>;
+ export interface operations {
++    ApprovalRulesController_list: {
++        parameters: {
++            query?: never;
++            header: {
++                /** @description The company the person acts in (a company UUID). */
++                "x-company-id": string;
++            };
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ApprovalRule"][];
++                };
++            };
++        };
++    };
++    ApprovalRulesController_create: {
++        parameters: {
++            query?: never;
++            header: {
++                /** @description The company the person acts in (a company UUID). */
++                "x-company-id": string;
++            };
++            path?: never;
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["CreateApprovalRuleRequest"];
++            };
++        };
++        responses: {
++            201: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ApprovalRule"];
++                };
++            };
++        };
++    };
++    ApprovalRulesController_remove: {
++        parameters: {
++            query?: never;
++            header: {
++                /** @description The company the person acts in (a company UUID). */
++                "x-company-id": string;
++            };
++            path: {
++                id: string;
++            };
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            204: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content?: never;
++            };
++        };
++    };
+     AuditLogController_list: {
+         parameters: {
+             query?: never;
+@@ -1197,6 +1371,34 @@ export interface operations {
+             };
+         };
+     };
++    RequisitionsController_approve: {
++        parameters: {
++            query?: never;
++            header: {
++                /** @description The company the person acts in (a company UUID). */
++                "x-company-id": string;
++            };
++            path: {
++                id: string;
++            };
++            cookie?: never;
++        };
++        requestBody?: {
++            content: {
++                "application/json": components["schemas"]["ApproveRequisitionRequest"];
++            };
++        };
++        responses: {
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["Requisition"];
++                };
++            };
++        };
++    };
+     RequisitionsController_cancel: {
+         parameters: {
+             query?: never;
+@@ -1221,6 +1423,34 @@ export interface operations {
+             };
+         };
+     };
++    RequisitionsController_reject: {
++        parameters: {
++            query?: never;
++            header: {
++                /** @description The company the person acts in (a company UUID). */
++                "x-company-id": string;
++            };
++            path: {
++                id: string;
++            };
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["RejectRequisitionRequest"];
++            };
++        };
++        responses: {
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["Requisition"];
++                };
++            };
++        };
++    };
+     RequisitionsController_submit: {
+         parameters: {
+             query?: never;
+@@ -1350,11 +1580,16 @@ export interface operations {
+     };
+ }
+ 
++export type ApprovalRole = components['schemas']['ApprovalRole'];
++export type ApprovalRoute = components['schemas']['ApprovalRoute'];
++export type ApprovalRule = components['schemas']['ApprovalRule'];
++export type ApproveRequisitionRequest = components['schemas']['ApproveRequisitionRequest'];
+ export type AuditEntry = components['schemas']['AuditEntry'];
+ export type AuthOptions = components['schemas']['AuthOptions'];
+ export type CatalogItem = components['schemas']['CatalogItem'];
+ export type CompanyMembership = components['schemas']['CompanyMembership'];
+ export type CostCenter = components['schemas']['CostCenter'];
++export type CreateApprovalRuleRequest = components['schemas']['CreateApprovalRuleRequest'];
+ export type CreateCatalogItemRequest = components['schemas']['CreateCatalogItemRequest'];
+ export type CreateCostCenterRequest = components['schemas']['CreateCostCenterRequest'];
+ export type CreateSupplierRequest = components['schemas']['CreateSupplierRequest'];
+@@ -1365,6 +1600,7 @@ export type InviteMemberRequest = components['schemas']['InviteMemberRequest'];
+ export type MeResponse = components['schemas']['MeResponse'];
+ export type Member = components['schemas']['Member'];
+ export type Person = components['schemas']['Person'];
++export type RejectRequisitionRequest = components['schemas']['RejectRequisitionRequest'];
+ export type Requisition = components['schemas']['Requisition'];
+ export type RequisitionAction = components['schemas']['RequisitionAction'];
+ export type RequisitionLine = components['schemas']['RequisitionLine'];

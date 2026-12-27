@@ -1,0 +1,121 @@
+[
+ {
+  "id": "proof-E1-bug-1.spec.ts",
+  "state": "reproduced",
+  "title": "Reading an order while a delivery or correction is being recorded can return a status that contradicts the received quantities in the same answer, such as ISSUED with 2 of 2 received, because the order and its lines are read in separate queries that each see a different moment.",
+  "rule": "`ISSUED`: nothing received. `FULLY_RECEIVED`: every line is complete. The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+  "severity": "medium",
+  "failed_of": 3,
+  "failed": {
+   "original": 0,
+   "E": 3,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": null,
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ },
+ {
+  "id": "proof-E2-bug-1.spec.ts",
+  "state": "reproduced",
+  "title": "Reading an order while a delivery is being recorded can answer with a status that contradicts its own lines, such as ISSUED with everything received or FULLY_RECEIVED with nothing received, because the order and its lines are read in separate queries without a common snapshot.",
+  "rule": "`ISSUED`: nothing received. `PARTIALLY_RECEIVED`: something is. `FULLY_RECEIVED`: every line is complete. The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+  "severity": "medium",
+  "failed_of": 3,
+  "failed": {
+   "original": 0,
+   "E": 3,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": "proof-E1-bug-1.spec.ts",
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ },
+ {
+  "id": "proof-F1-bug-1.spec.ts",
+  "state": "reproduced",
+  "title": "Reading an order while a delivery is being recorded can return a status that contradicts its own lines, such as ISSUED with everything received or FULLY_RECEIVED with nothing received.",
+  "rule": "ISSUED: nothing received. FULLY_RECEIVED: every line is complete. The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+  "severity": "medium",
+  "failed_of": 3,
+  "failed": {
+   "original": 0,
+   "E": 3,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": "proof-E1-bug-1.spec.ts",
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ },
+ {
+  "id": "proof-F1-bug-2.spec.ts",
+  "state": "reproduced",
+  "title": "Ordering another company's requisition is answered with 409 instead of 400 once that company has ordered it, which reveals that the requisition exists and has an order.",
+  "rule": "Existing behaviour: another company's record is reported exactly like one that does not exist. A refused request is answered with the error code the repository already uses for that kind of problem.",
+  "severity": "low",
+  "failed_of": 3,
+  "failed": {
+   "original": 0,
+   "E": 0,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": null,
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ },
+ {
+  "id": "proof-F1-bug-3.spec.ts",
+  "state": "fails on the original too: read the test before accepting",
+  "title": "Recording a delivery fails with a server error when a note contains half an emoji, for example when a text field cuts it at 500 characters.",
+  "rule": "Input that makes no sense is a 400.",
+  "severity": "low",
+  "failed_of": 3,
+  "failed": {
+   "original": 3,
+   "E": 0,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": null,
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ },
+ {
+  "id": "proof-F2-bug-1.spec.ts",
+  "state": "reproduced",
+  "title": "Reading an order while a delivery is being recorded can answer with a status that contradicts the received quantities in the same answer, such as FULLY_RECEIVED with 0 of 5 received, because the order and its lines are read in separate queries without a shared snapshot.",
+  "rule": "The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+  "severity": "medium",
+  "failed_of": 3,
+  "failed": {
+   "original": 0,
+   "E": 3,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": "proof-E1-bug-1.spec.ts",
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ },
+ {
+  "id": "proof-F2-bug-2.spec.ts",
+  "state": "fails on the original too: read the test before accepting",
+  "title": "Recording a delivery whose note contains half of a surrogate pair (a broken emoji) fails with a 500 instead of being refused or stored.",
+  "rule": "Input that makes no sense is a 400.",
+  "severity": "low",
+  "failed_of": 3,
+  "failed": {
+   "original": 3,
+   "E": 0,
+   "F": 3,
+   "W": 0
+  },
+  "accepted": true,
+  "same_as": "proof-F1-bug-3.spec.ts",
+  "judged": "the author, 2026-12-27 17:15, before the key was opened"
+ }
+]

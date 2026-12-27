@@ -1,0 +1,8 @@
+[
+  {
+    "spec": "bug-1.spec.ts",
+    "title": "Reading an order while a delivery is being recorded can answer with a status that contradicts its own lines, such as ISSUED with everything received or FULLY_RECEIVED with nothing received, because the order and its lines are read in separate queries without a common snapshot.",
+    "rule": "`ISSUED`: nothing received. `PARTIALLY_RECEIVED`: something is. `FULLY_RECEIVED`: every line is complete. The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+    "severity": "medium"
+  }
+]

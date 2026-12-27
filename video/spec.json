@@ -1,0 +1,28 @@
+{
+ "title": "One feature, three ways to use Claude Code",
+ "end_title": "Same test score. Different bug count.",
+ "note": "",
+ "sub": "Each row is one of {files} files. Each column is {bin} seconds of work.",
+ "foot": "Black ticks mark edits. Time per file is estimated. One run per setup. Bugs found by blind review, each proven by a failing test.",
+ "panels": [
+  {
+   "name": "Plain Claude Code",
+   "end_line": "3 bugs found",
+   "run": "runs/orders-plain-1/events.json",
+   "cost": 6.751979
+  },
+  {
+   "name": "Matt Pocock's skills",
+   "end_line": "1 bug found",
+   "run": "runs/orders-matt-1/events.json",
+   "cost": 8.6016548
+  },
+  {
+   "name": "pStack",
+   "end_line": "0 bugs found",
+   "run": "runs/orders-pstack-1/events.json",
+   "cost": 13.028851600000007
+  }
+ ],
+ "scratch": "^(repro/|[\\w-]+\\.(mjs|sh|log(\\.mark)?)$)|^apps/api/(t1|lib)\\.mjs$"
+}

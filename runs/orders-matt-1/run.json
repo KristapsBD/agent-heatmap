@@ -1,0 +1,122 @@
+{
+ "run": "orders-trial-matt-1",
+ "setup": "matt",
+ "dry": null,
+ "task": "orders",
+ "started": "2026-12-27T13:24:59+0200",
+ "ended": "finished",
+ "seconds": 1566.6,
+ "estimated_cost_usd": 8.6016548,
+ "files_changed": 46,
+ "messages": [
+  {
+   "sent": "task",
+   "seconds": 94.4,
+   "cost_so_far": 1.2754202000000001
+  },
+  {
+   "sent": "answer sheet",
+   "seconds": 8.1,
+   "cost_so_far": 1.3383412000000001
+  },
+  {
+   "sent": "implement",
+   "seconds": 1464.1,
+   "cost_so_far": 8.6016548
+  }
+ ],
+ "image": "sha256:532cddf3aa9cb2f5e22bfa751d50ec44c52e72223cda70b170b916398203391a",
+ "config": {
+  "claude_code": "2.1.358",
+  "model": "claude-opus-5-6",
+  "effort": "high",
+  "task": "orders",
+  "order": [
+   "matt",
+   "pstack",
+   "plain"
+  ],
+  "repo": "~/projects/procurely",
+  "plugins": {
+   "matt": {
+    "source": "~/.claude/mattpocock-skills-src",
+    "commit": "49dd158",
+    "path": "."
+   },
+   "pstack": {
+    "source": "~/.claude/plugins/marketplaces/pstack-claude",
+    "commit": "6ebb13a",
+    "path": "plugins/pstack"
+   }
+  },
+  "allowed_hosts": [
+   "api.anthropic.com",
+   "registry.npmjs.org"
+  ],
+  "time_limit_minutes": 240,
+  "max_answers": 5,
+  "max_grill_rounds": 3,
+  "start_below": {
+   "plain": 0.7,
+   "matt": 0.7,
+   "pstack": 0.5,
+   "review": 0.6
+  },
+  "reuse": {
+   "plain": "orders-calibrate-plain-1"
+  },
+  "start": "12c8c1c",
+  "original": "9710a82"
+ },
+ "score": {
+  "database reset": true,
+  "hidden": [
+   32,
+   32
+  ],
+  "existing": [
+   183,
+   183
+  ],
+  "groups": {
+   "flow": [
+    6,
+    6
+   ],
+   "refusals": [
+    6,
+    6
+   ],
+   "people": [
+    5,
+    5
+   ],
+   "at the same moment": [
+    6,
+    6
+   ],
+   "past the API": [
+    6,
+    6
+   ],
+   "effects on the rest": [
+    3,
+    3
+   ]
+  },
+  "failed": [],
+  "solved": true,
+  "own checks": {
+   "lint": true,
+   "format": true,
+   "types": true,
+   "unit tests": true,
+   "mobile tests": true,
+   "contract": true,
+   "dependency rules": true,
+   "duplication": true,
+   "own API tests": true,
+   "row-level security audit": true
+  }
+ }
+}

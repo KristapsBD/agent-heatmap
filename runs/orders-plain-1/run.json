@@ -1,0 +1,103 @@
+{
+ "run": "orders-calibrate-plain-1",
+ "setup": "plain",
+ "dry": null,
+ "task": "orders",
+ "started": "2026-12-27T11:59:40+0200",
+ "ended": "finished",
+ "seconds": 1388.8,
+ "estimated_cost_usd": 6.751979,
+ "files_changed": 46,
+ "messages": [
+  {
+   "sent": "task",
+   "seconds": 1388.8,
+   "cost_so_far": 6.751979
+  }
+ ],
+ "image": "sha256:c5daeaa33c808eb3da14a1756f42e241d1a3909b4b8d86ed03ea5cb119f1105c",
+ "config": {
+  "claude_code": "2.1.358",
+  "model": "claude-opus-5-6",
+  "effort": "high",
+  "task": "orders",
+  "order": [
+   "matt",
+   "pstack",
+   "plain"
+  ],
+  "repo": "~/projects/procurely",
+  "plugins": {
+   "matt": {
+    "source": "~/.claude/mattpocock-skills-src",
+    "commit": "49dd158",
+    "path": "."
+   },
+   "pstack": {
+    "source": "~/.claude/plugins/marketplaces/pstack-claude",
+    "commit": "6ebb13a",
+    "path": "plugins/pstack"
+   }
+  },
+  "allowed_hosts": [
+   "api.anthropic.com",
+   "registry.npmjs.org"
+  ],
+  "time_limit_minutes": 240,
+  "max_answers": 5,
+  "max_grill_rounds": 3,
+  "start": "12c8c1c",
+  "original": "9710a82"
+ },
+ "score": {
+  "database reset": true,
+  "hidden": [
+   32,
+   32
+  ],
+  "existing": [
+   183,
+   183
+  ],
+  "groups": {
+   "flow": [
+    6,
+    6
+   ],
+   "refusals": [
+    6,
+    6
+   ],
+   "people": [
+    5,
+    5
+   ],
+   "at the same moment": [
+    6,
+    6
+   ],
+   "past the API": [
+    6,
+    6
+   ],
+   "effects on the rest": [
+    3,
+    3
+   ]
+  },
+  "failed": [],
+  "solved": true,
+  "own checks": {
+   "lint": true,
+   "format": true,
+   "types": true,
+   "unit tests": true,
+   "mobile tests": true,
+   "contract": true,
+   "dependency rules": true,
+   "duplication": true,
+   "own API tests": true,
+   "row-level security audit": true
+  }
+ }
+}

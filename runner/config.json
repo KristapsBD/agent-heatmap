@@ -1,0 +1,54 @@
+{
+  "claude_code": "2.1.358",
+  "model": "claude-opus-5-6",
+  "effort": "high",
+  "task": "orders",
+  "tasks": {
+    "orders": {
+      "start": "12c8c1c",
+      "original": "9710a82"
+    },
+    "suppliers": {
+      "start": "f137b6e",
+      "original": "7753cfe"
+    },
+    "approvals": {
+      "start": "29c9d2a",
+      "original": "cd387fe"
+    }
+  },
+  "order": [
+    "matt",
+    "pstack",
+    "plain"
+  ],
+  "repo": "~/projects/procurely",
+  "plugins": {
+    "matt": {
+      "source": "~/.claude/mattpocock-skills-src",
+      "commit": "49dd158",
+      "path": "."
+    },
+    "pstack": {
+      "source": "~/.claude/plugins/marketplaces/pstack-claude",
+      "commit": "6ebb13a",
+      "path": "plugins/pstack"
+    }
+  },
+  "allowed_hosts": [
+    "api.anthropic.com",
+    "registry.npmjs.org"
+  ],
+  "time_limit_minutes": 240,
+  "max_answers": 5,
+  "max_grill_rounds": 3,
+  "start_below": {
+    "plain": 0.7,
+    "matt": 0.7,
+    "pstack": 0.5,
+    "review": 0.88
+  },
+  "reuse": {
+    "plain": "orders-calibrate-plain-1"
+  }
+}

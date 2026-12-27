@@ -1,0 +1,14 @@
+[
+  {
+    "spec": "bug-1.spec.ts",
+    "title": "Reading an order while a delivery is being recorded can answer with a status that contradicts the received quantities in the same answer, such as FULLY_RECEIVED with 0 of 5 received, because the order and its lines are read in separate queries without a shared snapshot.",
+    "rule": "The status follows the deliveries by itself, in both directions. These rules hold for every request, whatever else is happening at that moment.",
+    "severity": "medium"
+  },
+  {
+    "spec": "bug-2.spec.ts",
+    "title": "Recording a delivery whose note contains half of a surrogate pair (a broken emoji) fails with a 500 instead of being refused or stored.",
+    "rule": "Input that makes no sense is a 400.",
+    "severity": "low"
+  }
+]
